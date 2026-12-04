@@ -11,9 +11,18 @@ public final class CameraProfileTest {
         CameraProfile c17 = CameraProfile.select("PJX110", "7.013.51", "C17-fixture");
         check(c17.generation == CameraProfile.Generation.C17, "C17 exact version");
         check("C17-fixture".equals(c17.buildFingerprint), "C17 fingerprint preserved");
-        for (String version : new String[]{"", "7.012.64", "7.013.40", "7.013.52", "6.020.877"}) {
+        // 2.2：同代际（6.x/7.x）内的小版本一律按代际接受，跨代际/无法识别才拒绝。
+        for (String version : new String[]{"7.012.64", "7.013.40", "7.013.52", "7.014.20", "7.999.1"}) {
             check(CameraProfile.select("PJX110", version, "unknown").generation
-                    == CameraProfile.Generation.UNSUPPORTED, "unknown version: " + version);
+                    == CameraProfile.Generation.C17, "7.x should map to C17: " + version);
+        }
+        for (String version : new String[]{"6.020.877", "6.999.0"}) {
+            check(CameraProfile.select("PJX110", version, "unknown").generation
+                    == CameraProfile.Generation.C16, "6.x should map to C16: " + version);
+        }
+        for (String version : new String[]{"", "5.9.1", "8.0.0", "7", "abc"}) {
+            check(CameraProfile.select("PJX110", version, "unknown").generation
+                    == CameraProfile.Generation.UNSUPPORTED, "unsupported version: " + version);
         }
         for (String model : new String[]{"PMA110", "PLK110", "PJZ110", "", null}) {
             check(CameraProfile.select(model, "7.013.51", "wrong-model").generation

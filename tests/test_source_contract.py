@@ -78,8 +78,11 @@ class SourceContractTests(unittest.TestCase):
     def test_c16_support_is_preserved_alongside_exact_c17_branch(self):
         profile = (ROOT / "hook/CameraProfile.java").read_text(encoding="utf-8")
         source = (ROOT / "hook/XpanHook.java").read_text(encoding="utf-8")
-        self.assertIn('"6.020.876".equals(version)', profile)
-        self.assertIn('"7.013.51".equals(version)', profile)
+        # 2.2 起按大版本判定代际（6.x/7.x），逐位版本号不再作门禁；组件仍用精确版本标签。
+        self.assertIn('version.matches(', profile)
+        self.assertIn('Generation.C16', profile)
+        self.assertIn('Generation.C17', profile)
+        self.assertIn('UNSUPPORTED', profile)
         self.assertIn("CameraProfile.Generation.C17", source)
         self.assertIn("XpanC16Config.install(", source)
         self.assertIn("installHalSizeFix(lp)", source)
@@ -121,8 +124,8 @@ class SourceContractTests(unittest.TestCase):
 
     def test_development_module_description_does_not_claim_eight_x_complete(self):
         module = (ROOT / "module/module.prop").read_text(encoding="utf-8")
-        self.assertIn("version=v2.1\n", module)
-        self.assertIn("versionCode=21\n", module)
+        self.assertIn("version=v2.2\n", module)
+        self.assertIn("versionCode=22\n", module)
         self.assertIn("XDR 8x 和相框增益仍待修复", module)
         changelog = (ROOT / "changelog.md").read_text(encoding="utf-8")
         self.assertIn("C16 实机未生效", changelog)
@@ -132,7 +135,7 @@ class SourceContractTests(unittest.TestCase):
         customize = (ROOT / "module/customize.sh").read_text(encoding="utf-8")
         for marker in ("$STEP/5", "检查模块文件", "检查本机机型与相机版本",
                        "校验本机配置与 SDK，并安装配套 Hook APK", "核对安装结果", "完成",
-                       'MODEL" = PJX110', "6.020.876|7.013.51",
+                       'MODEL" = PJX110', "6.[0-9]*) CAMERA_GEN=C16", "7.[0-9]*) CAMERA_GEN=C17",
                        'sh "$MODPATH/runtime.sh" install "$MODPATH"'):
             self.assertIn(marker, customize)
         for forbidden in ("sleep ", "pm uninstall", "lspctl", "setenforce"):

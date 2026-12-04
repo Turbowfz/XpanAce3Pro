@@ -161,8 +161,12 @@ profile() {
         /^[[:space:]]*versionName=/ { sub(/^[[:space:]]*versionName=/, ""); print; count++ }
         END { if (pkg != 1 || count != 1) exit 1 }
     ') || { log "camera profile unparseable: $CAMERA_DUMP"; return 1; }
-    case "$CAMERA" in 6.020.876|7.013.51) ;; *) log 'unknown exact camera version'; return 1 ;; esac
-    [ "$CAMERA" = "$INPUT_CAMERA" ] || { log 'camera profile changed/unqualified'; return 1; }
+    case "$CAMERA" in
+        6.[0-9]*|7.[0-9]*) ;;
+        *) log "unsupported camera generation: ${CAMERA:-unknown}"; return 1 ;;
+    esac
+    # 代际（6.x / 7.x）一致即可；配置与 SDK 的精确哈希在 check_files/xpan_sdk 里把关。
+    [ "${CAMERA%%.*}" = "${INPUT_CAMERA%%.*}" ] || { log 'camera generation changed/unqualified'; return 1; }
 }
 check_files() {
     for ROLE in unit feature vendor; do

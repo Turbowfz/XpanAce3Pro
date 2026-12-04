@@ -83,7 +83,9 @@ public final class ModuleGateTest {
     for(int i=1;i<=12;i++){s=new Source(a);s.tearAt=i;check(!s.gate().verified(),"torn state accepted "+i);}
     s=new Source(a);s.model="PLK110";check(!s.gate().enabled(),"wrong model accepted");
     s=new Source(a);s.fingerprint+="-ota";check(!s.gate().enabled(),"OTA accepted");
-    s=new Source(a);g=s.gate();s.version+="-updated";check(!g.enabled(),"camera update accepted");
+    // 2.2：同代际（7.x）内的小版本更新应放行，跨代际才拒绝。
+    s=new Source(a);g=s.gate();s.version=a[1].substring(0,1)+".999.1";check(g.enabled(),"same-generation camera update rejected");
+    s=new Source(a);g=s.gate();s.version="8.013.51";check(!g.enabled(),"camera generation change accepted");
     s=new Source(a);s.throwHash=true;check(!s.gate().enabled(),"unreadable files accepted");
     s=new Source(a);s.hostileFailure=true;g=s.gate();check(!g.enabled(),"hostile exception escaped gate");
     s.hostileFailure=false;check(!g.enabled(),"hostile error failed to revoke process");

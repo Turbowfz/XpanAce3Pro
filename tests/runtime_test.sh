@@ -665,6 +665,28 @@ if [ "${XPAN_RUNTIME_SMOKE:-}" = 1 ]; then
     printf 'Smoke scenarios passed.\n'
     exit 0
 fi
+if [ "${XPAN_RUNTIME_VERSION_SMOKE:-}" = 1 ]; then
+    # 2.2：同代际（6.x/7.x）内的小版本更新必须能正常激活；跨代际必须拒绝。
+    for p in c16 c17; do
+        fixture "$p"
+        case "$p" in
+            c16) printf '6.999.7
+' > "$XPAN_TEST_ROOT/camera-version" ;;
+            c17) printf '7.014.20
+' > "$XPAN_TEST_ROOT/camera-version" ;;
+        esac
+        run; expect 0; on
+        ok "$p same-generation newer camera version activates"
+        fixture "$p"
+        printf '8.000.1
+' > "$XPAN_TEST_ROOT/camera-version"
+        run; expect 1; off; no_mounts
+        ok "$p cross-generation camera version is rejected"
+    done
+    printf 'Version-gate scenarios passed.
+'
+    exit 0
+fi
 if [ "${XPAN_RUNTIME_PARENT_SMOKE:-}" = 1 ]; then
     parent_scenarios
     printf 'All %s parent-context scenarios passed. Host mocks only; no phone or real mounts.\n' "$COUNT"
@@ -687,7 +709,7 @@ for fault in model fingerprint camera duplicate-camera no-libs duplicate-libs mi
     case "$fault" in
         model) printf 'CPH2667\n' > "$XPAN_TEST_ROOT/props/ro.product.model" ;;
         fingerprint) printf 'OTA/version\n' > "$XPAN_TEST_ROOT/props/ro.build.fingerprint" ;;
-        camera) printf '7.013.51.1\n' > "$XPAN_TEST_ROOT/camera-version" ;;
+        camera) printf '8.001.000\n' > "$XPAN_TEST_ROOT/camera-version" ;;
         duplicate-camera|no-libs|duplicate-libs|mixed-libs|duplicate-lib-field|hash-fail|pm-fail) : > "$XPAN_TEST_ROOT/$fault" ;;
         sdk) printf 'donor\n' > "$XPAN_TEST_ROOT/product/framework/com.oplus.camera.unit.sdk.jar" ;;
         adapter) printf 'donor\n' > "$XPAN_TEST_ROOT/product/framework/com.oplus.camera.unit.sdk.adapter.jar" ;;
@@ -774,7 +796,7 @@ for fault in disable remove OTA camera sdk token staged payload; do
     case "$fault" in
         disable|remove) : > "$ACTIVE/$fault" ;;
         OTA) printf 'OTA/new\n' > "$XPAN_TEST_ROOT/props/ro.build.fingerprint" ;;
-        camera) printf '7.013.52\n' > "$XPAN_TEST_ROOT/camera-version" ;;
+        camera) printf '8.013.52\n' > "$XPAN_TEST_ROOT/camera-version" ;;
         sdk) printf 'donor\n' > "$XPAN_TEST_ROOT/product/framework/com.oplus.camera.unit.sdk.jar" ;;
         token) cp "$XPAN_TEST_ROOT/uuid.source" "$LIFE/current.token" ;;
         staged) mkdir -p "$STAGED" ;;

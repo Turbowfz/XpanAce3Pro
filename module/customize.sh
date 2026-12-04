@@ -16,7 +16,7 @@ xpan_abort() {
     exit 1
 }
 
-say "XpanAce3Pro v2.1 安装程序"
+say "XpanAce3Pro v2.2 安装程序"
 say "一加 Ace 3 Pro 哈苏 X-Pan 模块"
 
 step "检查模块文件"
@@ -43,10 +43,13 @@ MODEL=$(getprop ro.product.model 2>/dev/null) || MODEL=
 CAMERA_VER=$(dumpsys package com.oplus.camera 2>/dev/null |
     sed -n 's/^[[:space:]]*versionName=\([0-9][0-9.]*\).*/\1/p' | head -n 1)
 case "$CAMERA_VER" in
-    6.020.876|7.013.51) ;;
-    *) xpan_abort "相机版本不受支持（当前：${CAMERA_VER:-未读到}）" ;;
+    # 按大版本判定代际：6.x 走 C16 路线、7.x 走 C17 路线。真正的兼容性由
+    # 三份配置与 unit SDK 的精确哈希决定，版本号只用于选代际，不再逐位相同。
+    6.[0-9]*) CAMERA_GEN=C16 ;;
+    7.[0-9]*) CAMERA_GEN=C17 ;;
+    *) xpan_abort "相机版本不受支持（当前：${CAMERA_VER:-未读到}）；仅支持 6.x / 7.x" ;;
 esac
-say "  机型 PJX110，相机 $CAMERA_VER"
+say "  机型 PJX110，相机 $CAMERA_VER（$CAMERA_GEN 路线）"
 
 step "校验本机配置与 SDK，并安装配套 Hook APK"
 say "  自动清理旧模块残留，并迁移配套 APK"

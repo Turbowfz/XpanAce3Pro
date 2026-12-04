@@ -438,8 +438,8 @@ for fault in model camera-near-match camera-unknown ROM duplicate-camera; do
     fixture
     case "$fault" in
         model) printf 'CPH2667\n' > "$XPAN_TEST_ROOT/model" ;;
-        camera-near-match) printf '6.020.876.1\n' > "$XPAN_TEST_ROOT/camera-version" ;;
-        camera-unknown) printf '7.013.52\n' > "$XPAN_TEST_ROOT/camera-version" ;;
+        camera-near-match) printf '8.020.876.1\n' > "$XPAN_TEST_ROOT/camera-version" ;;
+        camera-unknown) printf '8.013.52\n' > "$XPAN_TEST_ROOT/camera-version" ;;
         ROM) printf 'updated/ROM\n' > "$XPAN_TEST_ROOT/fingerprint" ;;
         duplicate-camera) : > "$XPAN_TEST_ROOT/duplicate-camera" ;;
     esac

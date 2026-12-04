@@ -396,11 +396,16 @@ xpan_qualify() {
         END { if (pkg != 1 || n != 1 || bad) exit 1 }
     ') || return 1
     case "$X_REAL_CAMERA" in
-        6.020.876) xpan_load_profile c16 || return 1 ;;
-        7.013.51) xpan_load_profile c17 || return 1 ;;
-        *) return 1 ;;
+        # 大版本即代际：6.x=C16、7.x=C17。逐位版本号只决定走哪条已核对路线；
+        # 真正的兼容性仍由三份配置原始件/输出件与 unit SDK 的精确哈希把关。
+        6.[0-9]*) xpan_load_profile c16 || return 1 ;;
+        7.[0-9]*) xpan_load_profile c17 || return 1 ;;
+        *) xpan_log "相机版本 ${X_REAL_CAMERA:-未知} 不属于 6.x/7.x，拒绝激活"; return 1 ;;
     esac
-    [ "$X_CAMERA" = "$X_REAL_CAMERA" ] && [ "$X_ROM" = "$X_REAL_ROM" ] || return 1
+    [ "${X_CAMERA%%.*}" = "${X_REAL_CAMERA%%.*}" ] && [ "$X_ROM" = "$X_REAL_ROM" ] || {
+        xpan_log "相机代际或 ROM 与本模块配置不符（相机 $X_REAL_CAMERA / 配置 $X_CAMERA；ROM 必须完全一致）"
+        return 1
+    }
     # Direct unit SDK fixes the effective parent, including partition aliases.
     # A missing direct adapter is only a pinned same-parent compatibility file,
     # not proof of loading; never substitute PM registration or another original.

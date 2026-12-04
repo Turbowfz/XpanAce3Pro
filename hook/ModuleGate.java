@@ -78,7 +78,8 @@ final class ModuleGate {
             String[] expected = expected(id);
             if (expected == null || !"PJX110".equals(source.model())
                     || !expected[0].equals(source.fingerprint()) || !expected[0].equals(profile.buildFingerprint)
-                    || !profile.cameraVersion.equals(source.cameraVersion())) return revoke("ROM/camera mismatch");
+                    || !sameGeneration(profile.cameraVersion, source.cameraVersion()))
+                return revoke("ROM/camera mismatch");
             String[] libs = libraryPaths(source.libraries());
             if (libs == null) return revoke("actual unit SDK path unverified or incompatible adapter path");
             String[] paths = {CONFIG + "camera_unit_config", CONFIG + "camera_unit_feature_config.protobuf",
@@ -162,6 +163,20 @@ final class ModuleGate {
         StringBuilder hex = new StringBuilder(64);
         for (byte b : digest.digest()) { hex.append(Character.forDigit((b >>> 4) & 15, 16)); hex.append(Character.forDigit(b & 15, 16)); }
         return hex.toString();
+    }
+
+    // 代际比较：只比 6./7. 大版本，逐位版本号不再参与门禁（配置与 SDK 哈希照旧精确）。
+    private static boolean sameGeneration(String a, String b) {
+        String ga = generation(a), gb = generation(b);
+        return !ga.isEmpty() && ga.equals(gb);
+    }
+
+    private static String generation(String version) {
+        if (version == null) return "";
+        int dot = version.indexOf('.');
+        if (dot <= 0) return "";
+        String major = version.substring(0, dot);
+        return "6".equals(major) || "7".equals(major) ? major : "";
     }
 
     private static String[] expected(String id) {
