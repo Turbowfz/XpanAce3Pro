@@ -86,9 +86,9 @@ class PackagerTests(unittest.TestCase):
         self.identity = mock.patch.object(pm, "verify_identity", return_value=None).start()
         self.signature = mock.patch.object(pm, "verify_signature", side_effect=pm.PackageError("not a verified signed fixture")).start()
         self.module = self.root / "module"
-        self.changelog = b"# Changelog\n\n## v2.2\n- Development.\n\n## v1.3\n- High pixel.\n\n## v1.2\n- Sizes.\n\n## v1.1\n- Fixes.\n\n## v1.0\n- Initial.\n"
+        self.changelog = b"# Changelog\n\n## v2.4\n- Development.\n\n## v1.3\n- High pixel.\n\n## v1.2\n- Sizes.\n\n## v1.1\n- Fixes.\n\n## v1.0\n- Initial.\n"
         write(self.root / "changelog.md", self.changelog)
-        write(self.module / "module.prop", b"id=XpanAce3Pro\nname=Synthetic fixture\nversion=v2.2\nversionCode=22\n")
+        write(self.module / "module.prop", b"id=XpanAce3Pro\nname=Synthetic fixture\nversion=v2.4\nversionCode=24\n")
         self.script = b"#!/system/bin/sh\n# synthetic source; not an installer\nexit 0\n"
         for name in pm.ROOT_SCRIPTS:
             write(self.module / name, self.script)
@@ -106,20 +106,10 @@ sh "$MODDIR/runtime.sh" uninstall "$MODDIR" ||
         write(self.root / "hook/CameraProfile.java", b"package com.xpanport.hook; class CameraProfile {}\n")
         self.manifest = b'''<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
- package="com.xpanport.hook" android:versionCode="22" android:versionName="2.2" />
+ package="com.xpanport.hook" android:versionCode="24" android:versionName="2.4" />
 '''
         write(self.root / "hook/AndroidManifest.xml", self.manifest)
         write(self.root / "hook/assets/xposed_init", b"com.xpanport.hook.XpanHook\n")
-        # Synthetic stand-ins for the bundled device-stock C17 completion; the
-        # production pins require the exact phone bytes (tools/package_module.py).
-        self.op_compat = {
-            "payload/op-compat/framework/synthetic-unit.jar": b"synthetic C17 unit fixture\n",
-            "payload/op-compat/framework/synthetic-adapter.jar": b"synthetic C17 adapter fixture\n",
-        }
-        mock.patch.object(pm, "OP_COMPAT", {
-            name: (len(data), sha(data)) for name, data in self.op_compat.items()}).start()
-        for name, data in self.op_compat.items():
-            write(self.root / name, data)
         self.build = self.root / "_tmp/build/hook-synthetic"
         self.dex = minimal_dex()
         self.apk = apk_bytes(self.dex)
@@ -136,37 +126,53 @@ sh "$MODDIR/runtime.sh" uninstall "$MODDIR" ||
         self.profiles = self.root / "_tmp/profile-build"
         self.stock, self.outputs, self.receipts = {}, {}, {}
         self.profile_data = {}
-        for platform in ("c16", "c17"):
-            self.stock[platform], self.outputs[platform] = {}, {}
-            records = {}
-            for name in pm.mp.FILES:
-                old = f"fake stock bytes {platform}/{name}\n".encode()
-                new = old if platform == "c16" and name == pm.mp.FILES[2] else f"fake recipe bytes {platform}/{name}\n".encode()
-                self.stock[platform][name] = len(old), sha(old)
-                self.outputs[platform][name] = len(new), sha(new)
-                path = f"payload/profiles/{platform}/{name}"
-                self.profile_data[path] = new
-                write(self.profiles / path, new)
-                write(self.profiles / "originals" / platform / name, old)
-                records[name] = {
-                    "original": {"size": len(old), "sha256": sha(old), "path": f"originals/{platform}/{name}"},
-                    "output": {"size": len(new), "sha256": sha(new), "path": path},
-                    "install_allowed_sha256": sorted({sha(old), sha(new)}),
-                    "unrelated_semantics_preserved": True, "double_patch_same_bytes": True, "semantic_changes": [],
-                }
-            receipt = {
-                **pm.mp.TARGETS[platform], "profile_id": platform, "files": records,
-                "native_picture_size": [4096, 1512],
-                "required_java_getter_overrides": pm.mp.getter_overrides() if platform == "c16" else [],
-                "encrypted_vendor_unchanged": platform == "c16", "native_binary_replacements": [],
-                "provenance": {"schema_sha256": pm.mp.cp.SCHEMA_SHA256, "hal_tested": False,
-                               "unit_pb_shared_original_bytes": True},
+        # C16 static encrypted-vendor profile (pinned recipe).
+        platform = "c16"
+        self.stock[platform], self.outputs[platform] = {}, {}
+        records = {}
+        for name in pm.mp.FILES:
+            old = ("fake stock bytes " + platform + "/" + name + chr(10)).encode()
+            new = old if name == pm.mp.FILES[2] else ("fake recipe bytes " + platform + "/" + name + chr(10)).encode()
+            self.stock[platform][name] = len(old), sha(old)
+            self.outputs[platform][name] = len(new), sha(new)
+            path = f"payload/profiles/{platform}/{name}"
+            self.profile_data[path] = new
+            write(self.profiles / path, new)
+            write(self.profiles / "originals" / platform / name, old)
+            records[name] = {
+                "original": {"size": len(old), "sha256": sha(old), "path": f"originals/{platform}/{name}"},
+                "output": {"size": len(new), "sha256": sha(new), "path": path},
+                "install_allowed_sha256": sorted({sha(old), sha(new)}),
+                "unrelated_semantics_preserved": True, "double_patch_same_bytes": True, "semantic_changes": [],
             }
-            self.receipts[platform] = receipt
-            write(self.profiles / f"payload/profiles/{platform}/profile.props", pm.mp.profile_props(platform, receipt))
-            json_write(self.profiles / f"profiles/{platform}/receipt.json", pm.mp.asset_receipt(platform, receipt))
+        receipt = {
+            **pm.mp.TARGETS[platform], "profile_id": platform, "files": records,
+            "native_picture_size": [4096, 1512],
+            "required_java_getter_overrides": pm.mp.getter_overrides(),
+            "encrypted_vendor_unchanged": True, "native_binary_replacements": [],
+            "provenance": {"schema_sha256": pm.mp.cp.SCHEMA_SHA256, "hal_tested": False,
+                           "unit_pb_shared_original_bytes": True},
+        }
+        self.receipts[platform] = receipt
+        write(self.profiles / f"payload/profiles/{platform}/profile.props", pm.mp.profile_props(platform, receipt))
+        json_write(self.profiles / f"profiles/{platform}/receipt.json", pm.mp.asset_receipt(platform, receipt))
+        # C17 dynamic patch metadata only (no bundled C17 config files).
+        self.receipts["c17"] = {
+            "profile_id": "c17", "model": "PJX110", "camera_version": "7.x",
+            "build_fingerprint": "dynamic",
+            "dynamic_patch": {"recipe": "xpan-patch-v1", "tool": "payload/xpan-patch",
+                              "input": "current /odm/etc/camera/config", "fail_closed": True},
+            "files": {}, "hal_tested": False,
+        }
+        c17_lines = ["profile_id=c17", "model=PJX110", "camera_version=7.x", "build_fingerprint=dynamic",
+                     "original_unit_sha256=" + "0" * 64, "original_feature_sha256=" + "0" * 64,
+                     "original_vendor_sha256=" + "0" * 64, "output_unit_sha256=" + "0" * 64,
+                     "output_feature_sha256=" + "0" * 64, "output_vendor_sha256=" + "0" * 64,
+                     "sdk_sha256=dynamic", "adapter_sha256=dynamic"]
+        write(self.profiles / "payload/profiles/c17/profile.props", (chr(10).join(c17_lines) + chr(10)).encode())
+        json_write(self.profiles / "profiles/c17/receipt.json", self.receipts["c17"])
         self.profile_manifest = {
-            "manifest_version": 1, "recipe_id": pm.RECIPE, "module_version": "2.2", "module_version_code": 22,
+            "manifest_version": 1, "recipe_id": pm.RECIPE, "module_version": "2.4", "module_version_code": 24,
             "profiles": self.receipts,
             "sdk_app_evidence": {name: {"size": pin[0], "sha256": pin[1]} for name, pin in pm.mp.EVIDENCE.items()},
             "runtime_policies_not_implemented_by_profiles": {"final_output_width": 8192, "zoom_ratios": [1.0],
@@ -177,6 +183,7 @@ sh "$MODDIR/runtime.sh" uninstall "$MODDIR" ||
         # DEX validation, archive validation, signing, or source checks bypassed.
         mock.patch.object(pm.mp, "STOCK", self.stock).start()
         mock.patch.object(pm.mp, "OUTPUTS", self.outputs).start()
+        elf = bytearray(4200); elf[0:4] = bytes([0x7f, 0x45, 0x4c, 0x46]); elf[18:20] = bytes([0xb7, 0x00]); write(self.root / "payload/xpan-patch", bytes(elf))
         self.output = self.root / "_tmp/package-development" / pm.FILENAME
         self.output.parent.mkdir()
 
@@ -225,12 +232,12 @@ sh "$MODDIR/runtime.sh" uninstall "$MODDIR" ||
         self.signature.assert_not_called()
 
     def test_device_test_module_retains_identity_but_never_advertises_release_update(self):
-        data = b"id=XpanAce3Pro\nversion=v2.2\nversionCode=22\nupdateJson=https://example.invalid/update.json\ndescription=fixture\n"
+        data = b"id=XpanAce3Pro\nversion=v2.4\nversionCode=24\nupdateJson=https://example.invalid/update.json\ndescription=fixture\n"
         marked = pm.device_test_module(data)
         identity = pm.props(marked, "module.prop")
         self.assertEqual(identity["id"], "XpanAce3Pro")
-        self.assertEqual(identity["version"], "v2.2")
-        self.assertEqual(identity["versionCode"], "22")
+        self.assertEqual(identity["version"], "v2.4")
+        self.assertEqual(identity["versionCode"], "24")
         self.assertNotIn("updateJson", identity)
         self.assertIn("仅本机验收", identity["description"])
         self.assertEqual(data.splitlines()[3], b"updateJson=https://example.invalid/update.json")
@@ -249,7 +256,7 @@ sh "$MODDIR/runtime.sh" uninstall "$MODDIR" ||
 
     def test_unsigned_bundle_exact_whitelist_permissions_and_noninstallable_provenance(self):
         result = self.pack()
-        self.assertEqual(result.name, "XpanAce3Pro-v2.2.zip")
+        self.assertEqual(result.name, "XpanAce3Pro-v2.4.zip")
         self.signature.assert_not_called()
         self.identity.assert_called_once_with(self.build / "XpanHook-aligned.apk")
         with zipfile.ZipFile(result) as archive:
@@ -271,8 +278,8 @@ sh "$MODDIR/runtime.sh" uninstall "$MODDIR" ||
                 self.assertEqual(stat.S_IFMT(info.external_attr >> 16), stat.S_IFREG)
                 self.assertEqual(info.compress_type, zipfile.ZIP_DEFLATED)
             provenance = json.loads(archive.read("provenance.json"))
-            self.assertEqual(provenance["version"], "2.2")
-            self.assertEqual(provenance["version_code"], 22)
+            self.assertEqual(provenance["version"], "2.4")
+            self.assertEqual(provenance["version_code"], 24)
             self.assertEqual(provenance["status"], "NOT INSTALLABLE/UNSIGNED")
             self.assertIs(provenance["installable"], False)
             self.assertIsNone(provenance["build"]["certificate_sha256"])
@@ -340,18 +347,11 @@ sh "$MODDIR/runtime.sh" uninstall "$MODDIR" ||
         self.assertEqual(self.output.read_bytes(), b"existing user package")
         self.identity.assert_not_called()
 
-    def test_bundled_op_compat_bytes_must_match_the_stock_pin(self):
-        path = self.root / "payload/op-compat/framework/synthetic-unit.jar"
-        path.write_bytes(b"relabelled or donor bytes are not accepted\n")
-        self.rejected()
-        path.write_bytes(self.op_compat["payload/op-compat/framework/synthetic-unit.jar"])
-        self.pack()
-
     def test_output_must_be_exact_version_name_in_new_nonfinal_tmp_directory(self):
         for output in (self.root / pm.FILENAME, self.root / "desktopfinal" / pm.FILENAME,
                        self.root / "_tmp" / pm.FILENAME,
                        self.root / "_tmp" / "desktopfinal" / pm.FILENAME,
-                       self.output.with_name("XpanAce3Pro-v2.2-dev.zip"),
+                       self.output.with_name("XpanAce3Pro-v2.4-dev.zip"),
                        self.output.with_name("XpanAce3Pro-v2.0.zip")):
             with self.subTest(output=output):
                 output.parent.mkdir(exist_ok=True)
@@ -434,10 +434,10 @@ sh "$MODDIR/runtime.sh" uninstall "$MODDIR" ||
     def test_stale_manifest_and_wrong_apk_source_version_rejected(self):
         write(self.root / "hook/AndroidManifest.xml", self.manifest + b"\n")
         self.rejected()
-        for before, after in ((b'versionCode="22"', b'versionCode="21"'),
-                              (b'versionName="2.2"', b'versionName="2.0"'),
-                              (b'versionCode="22"', b'versionCode="13"'),
-                              (b'versionName="2.2"', b'versionName="1.3"'),
+        for before, after in ((b'versionCode="24"', b'versionCode="21"'),
+                              (b'versionName="2.4"', b'versionName="2.0"'),
+                              (b'versionCode="24"', b'versionCode="13"'),
+                              (b'versionName="2.4"', b'versionName="1.3"'),
                               (b'com.xpanport.hook', b'com.other.fake')):
             with self.subTest(after=after):
                 changed = self.manifest.replace(before, after)
@@ -451,8 +451,8 @@ sh "$MODDIR/runtime.sh" uninstall "$MODDIR" ||
         path = self.module / "module.prop"
         original = path.read_bytes()
         for data in (original.replace(b"id=XpanAce3Pro", b"id=Other"),
-                     original.replace(b"v2.2", b"v2.0"), original.replace(b"versionCode=22", b"versionCode=20"),
-                     original.replace(b"v2.2", b"v1.3"), original.replace(b"versionCode=22", b"versionCode=13"),
+                     original.replace(b"v2.4", b"v2.0"), original.replace(b"versionCode=24", b"versionCode=20"),
+                     original.replace(b"v2.4", b"v1.3"), original.replace(b"versionCode=24", b"versionCode=13"),
                      original + b"id=XpanAce3Pro\n", original.replace(b"\n", b"\r\n")):
             with self.subTest(data=data):
                 write(path, data)
@@ -471,7 +471,7 @@ sh "$MODDIR/runtime.sh" uninstall "$MODDIR" ||
             variant[key] = value
             variants.append(variant)
         variant = copy.deepcopy(original)
-        variant["profiles"]["c17"]["camera_version"] = "7"
+        variant["profiles"]["c17"]["camera_version"] = "8.x"
         variants.append(variant)
         variant = copy.deepcopy(original)
         variant["profiles"]["c16"]["fingerprint"] = "16"
@@ -495,7 +495,7 @@ sh "$MODDIR/runtime.sh" uninstall "$MODDIR" ||
             self.rejected()
 
     def test_profile_payload_receipt_pins_not_caller_qualified(self):
-        platform, name = "c17", pm.mp.FILES[2]
+        platform, name = "c16", pm.mp.FILES[2]
         path = self.profiles / f"payload/profiles/{platform}/{name}"
         old = path.read_bytes()
         new = b"caller invented byte recipe\n"
@@ -511,7 +511,7 @@ sh "$MODDIR/runtime.sh" uninstall "$MODDIR" ||
         self.assertNotEqual(new, old)
 
     def test_old_overlay_vendor_hash_never_qualifies_by_relabel(self):
-        record = self.profile_manifest["profiles"]["c17"]["files"][pm.mp.FILES[2]]
+        record = self.profile_manifest["profiles"]["c16"]["files"][pm.mp.FILES[2]]
         record["output"]["sha256"] = next(iter(pm.mp.cp.C16_OVERLAY_SHA256))
         record["install_allowed_sha256"] = sorted({record["original"]["sha256"], record["output"]["sha256"]})
         self.save_manifest()
@@ -526,7 +526,7 @@ sh "$MODDIR/runtime.sh" uninstall "$MODDIR" ||
         self.rejected(lambda: pm.pack(self.build, copy_dir, self.output, True))
 
     def test_asset_receipt_tamper_and_duplicate_json_rejected(self):
-        path = self.profiles / "profiles/c17/receipt.json"
+        path = self.profiles / "profiles/c16/receipt.json"
         value = json.loads(path.read_bytes())
         value["sdk_sha256"] = "0" * 64
         json_write(path, value)
@@ -739,7 +739,7 @@ sh "$MODDIR/runtime.sh" uninstall "$MODDIR" ||
     def test_native_originals_not_packaged_or_read_and_pin_injection_is_bounded(self):
         # Real-world profile builder produces originals; the packager needs only
         # pinned hashes, never copies those raw bytes into the module archive.
-        for platform in ("c16", "c17"):
+        for platform in ("c16",):
             for name in pm.mp.FILES:
                 write(self.profiles / f"originals/{platform}/{name}", b"not needed for packaging")
         self.pack()
@@ -827,14 +827,14 @@ class ArchiveAndVerifierTests(unittest.TestCase):
             tools = Path(tmp)
             write(tools / "aapt2.exe", b"never executed")
             with mock.patch.object(pm, "sdk_tools", return_value=tools), mock.patch.object(pm, "run_verify") as run:
-                for output in ("package: name='com.xpanport.hook' versionCode='20' versionName='2.2'",
-                               "package: name='com.xpanport.hook' versionCode='21' versionName='2.0'",
+                for output in ("package: name='com.xpanport.hook' versionCode='20' versionName='2.4'",
+                               "package: name='com.xpanport.hook' versionCode='24' versionName='2.0'",
                                "package: name='com.xpanport.hook' versionCode='13' versionName='1.3'",
-                               "package: name='com.fake' versionCode='21' versionName='2.1'"):
+                               "package: name='com.fake' versionCode='24' versionName='2.4'"):
                     run.return_value = output
                     with self.assertRaises(pm.PackageError):
                         pm.verify_identity(tools / "fake.apk")
-                run.return_value = "package: name='com.xpanport.hook' versionCode='21' versionName='2.1' platformBuildVersionName='15'\n"
+                run.return_value = "package: name='com.xpanport.hook' versionCode='24' versionName='2.4' platformBuildVersionName='15'\n"
                 pm.verify_identity(tools / "fake.apk")
                 self.assertEqual(run.call_args.args[0][1:3], ["dump", "badging"])
 

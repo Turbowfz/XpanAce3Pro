@@ -34,7 +34,8 @@ import de.robv.android.xposed.XposedBridge;
  * 本组件只证明列表发布，不宣称设备 UI、拍照或 native void 插入成功；持久化迁移须另行审批。
  */
 public final class XpanC17Menu {
-    public static final String CAMERA_VERSION = "7.013.51";
+    public static final String CAMERA_VERSION = "7.x";
+    public static boolean accepts(String version) { return version != null && version.matches("7\\.[0-9].*"); }
     private static final String TAG = "XpanPort C17 menu: ";
     private static final String XPAN = "xpan";
     private static final int XPAN_ID = 28;
@@ -88,9 +89,9 @@ public final class XpanC17Menu {
 
     /** 所有精确 ABI 先解析，再全量注册；失败反向卸钩，残钩保持 disabled。无 always-on 重载。 */
     public static synchronized InstallResult install(ClassLoader loader, String version, Gate gate) {
-        if (loader == null || gate == null || !CAMERA_VERSION.equals(version)) {
+        if (loader == null || gate == null || !accepts(version)) {
             return new InstallResult(false, 0, 0,
-                    "refused: exact camera 7.013.51, attached loader and live Gate required", null);
+                    "refused: camera 7.x, attached loader and live Gate required", null);
         }
         InstallResult prior = INSTALLS.get(loader);
         if (prior != null) {
@@ -432,9 +433,32 @@ public final class XpanC17Menu {
         Field helperField, initialized, name, id, position, rank, edit, front;
 
         void resolve(ClassLoader loader) throws Exception {
-            operator = cls(loader, "mp.h");
-            helper = cls(loader, "mp.j");
-            modeInfo = cls(loader, "fa.a");
+            // 7.x 新名：DataBaseOperator hp.e / ModeDataSQLiteOpenHelper hp.f / ModeDataInfo ba.a；
+            // 旧名 mp.h / mp.j / fa.a 只做回退候选——且必须通过 ABI 检查才采用。新相机里
+            // mp.h/mp.j 仍存在（成为 R8 synthetic Consumer）、fa.a 变成了别的类，不能按"类存在"选旧分支。
+            boolean newApi = false;
+            operator = null; helper = null; modeInfo = null;
+            Class<?>[] newTrio = new Class<?>[3];
+            boolean newTrioOk = true;
+            try {
+                newTrio[0] = Class.forName("hp.e", false, loader);
+                newTrio[1] = Class.forName("hp.f", false, loader);
+                newTrio[2] = Class.forName("ba.a", false, loader);
+            } catch (ClassNotFoundException e) { newTrioOk = false; }
+            if (newTrioOk && validOperator(newTrio[0], true)) {
+                operator = newTrio[0]; helper = newTrio[1]; modeInfo = newTrio[2]; newApi = true;
+            } else {
+                try {
+                    Class<?> oldOperator = Class.forName("mp.h", false, loader);
+                    Class<?> oldHelper = Class.forName("mp.j", false, loader);
+                    Class<?> oldInfo = Class.forName("fa.a", false, loader);
+                    if (validOperator(oldOperator, false)) {
+                        operator = oldOperator; helper = oldHelper; modeInfo = oldInfo; newApi = false;
+                    }
+                } catch (ClassNotFoundException ignored) { }
+            }
+            if (operator == null) throw new ClassNotFoundException("DataBaseOperator (hp.e/mp.h) with menu ABI");
+            boolean newNames = "hp.e".equals(operator.getName());
             if (!Modifier.isFinal(operator.getModifiers()) || !Modifier.isFinal(modeInfo.getModifiers())
                     || !SQLiteOpenHelper.class.isAssignableFrom(helper)) throw new IllegalStateException("unexpected menu class ABI");
             helperField = field(operator, "a", helper, true);
@@ -445,17 +469,31 @@ public final class XpanC17Menu {
             position = field(modeInfo, "d", String.class, true);
             rank = field(modeInfo, "e", int.class, true);
             id = field(modeInfo, "f", int.class, true);
-            current = "fa.a.<init>";
+            current = modeInfo.getName() + ".<init>";
             modeConstructor = modeInfo.getDeclaredConstructor(String.class, boolean.class, String.class, int.class, int.class, boolean.class);
             if (!Modifier.isPublic(modeConstructor.getModifiers())) throw new NoSuchMethodException("non-public mode constructor");
             count++;
-            getList = method(operator, "p", ArrayList.class, false, String.class, boolean.class, boolean.class);
+            getList = method(operator, newNames ? "q" : "p", ArrayList.class, false, String.class, boolean.class, boolean.class);
             if (!Modifier.isFinal(getList.getModifiers())) throw new NoSuchMethodException("non-final native list reader");
-            existing = method(operator, "r", modeInfo, true, modeInfo, List.class, List.class);
+            existing = method(operator, newNames ? "s" : "r", modeInfo, true, modeInfo, List.class, List.class);
             rawQuery = method(SQLiteDatabase.class, "rawQuery", Cursor.class, false, String.class, String[].class);
             Class<?> config = cls(loader, "com.oplus.camera.configure.CameraConfig");
             support = method(config, "getConfigBooleanValue", boolean.class, true, String.class);
             legacy = method(config, "d", boolean.class, true, String.class, boolean.class, boolean.class);
+        }
+        // 按方法 ABI 判定候选是不是真正的菜单 DataBaseOperator，而不是仅同名。
+        private static boolean validOperator(Class<?> candidate, boolean newNames) {
+            try {
+                Class<?> info = Class.forName(newNames ? "ba.a" : "fa.a", false, candidate.getClassLoader());
+                if (!Modifier.isFinal(candidate.getModifiers()) || !Modifier.isFinal(info.getModifiers())) return false;
+                Method list = candidate.getDeclaredMethod(newNames ? "q" : "p",
+                        String.class, boolean.class, boolean.class);
+                if (list.getReturnType() != ArrayList.class || !Modifier.isPublic(list.getModifiers())
+                        || Modifier.isStatic(list.getModifiers()) || !Modifier.isFinal(list.getModifiers())) return false;
+                Class<?> helper = Class.forName(newNames ? "hp.f" : "mp.j", false, candidate.getClassLoader());
+                if (!SQLiteOpenHelper.class.isAssignableFrom(helper)) return false;
+                return candidate.getDeclaredField("a").getType() == helper;
+            } catch (Throwable failure) { return false; }
         }
         Object create(Row row) throws Exception {
             Object value = modeConstructor.newInstance(row.name, row.edit, row.position, row.rank, row.id, row.front);

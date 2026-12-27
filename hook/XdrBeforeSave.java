@@ -56,7 +56,8 @@ public final class XdrBeforeSave {
 
     public static synchronized InstallResult install(ClassLoader loader, String version, Gate gate) {
         boolean c16 = "6.020.876".equals(version);
-        if (loader == null || (!c16 && !"7.013.51".equals(version)))
+        boolean c17 = version != null && version.matches("7\\.[0-9].*");
+        if (loader == null || (!c16 && !c17))
             return new InstallResult(false, 0, "refused: exact approved app version/loader required", null);
         InstallResult prior = INSTALLS.get(loader);
         if (prior != null) return prior.owner.version.equals(version) ? prior
@@ -64,7 +65,24 @@ public final class XdrBeforeSave {
         XdrBeforeSave h = null;
         try {
             Class<?> picture = Class.forName("com.oplus.camera.picturestore.CameraPicture", false, loader);
-            Class<?> storage = Class.forName(c16 ? "ui.t" : "gn.r", false, loader);
+            // 7.x 混淆名随小版本变化：先试旧 gn.r，再按 CameraPicture 保存方法签名查找当前 Storage 类。
+            Class<?> storage = null;
+            if (c16) {
+                storage = Class.forName("ui.t", false, loader);
+            } else {
+                for (String name : new String[]{"bn.v", "gn.r"}) {
+                    try {
+                        Class<?> candidate = Class.forName(name, false, loader);
+                        // 新相机里旧名 gn.r 仍存在但已是 WatchOutputRenderer（没有 Storage ABI），
+                        // 必须按 ABI 选中，不能只凭"类存在"。
+                        if (hasStorageAbi(candidate, picture)) { storage = candidate; break; }
+                    } catch (ClassNotFoundException ignored) { }
+                }
+                if (storage == null || !hasStorageAbi(storage, picture)) {
+                    storage = findStorage(loader, picture);
+                }
+                if (storage == null) throw new ClassNotFoundException("Storage class with save/update ABI");
+            }
             Field bytes = field(picture, c16 ? "h" : "i", byte[].class, true);
             Field hardware = field(picture, c16 ? "i" : "k", HardwareBuffer.class, false);
             Field format = field(picture, c16 ? "l" : "n", String.class, false);
@@ -161,7 +179,7 @@ public final class XdrBeforeSave {
                     + " xmp=" + r.xmpItemCount + " log2=" + r.log2RatioMax() + " " + r.reason;
             if (input == null || input.length == 0) {
                 evidence += "; encoded owner unavailable before original update/save";
-                if ("7.013.51".equals(version)) {
+                if (version != null && version.matches("7\\.[0-9].*")) {
                     try { evidence += "; heifProcessInAps=" + picture.getField("j0").getBoolean(owner); }
                     catch (Throwable ignored) { evidence += "; heifProcessInAps=unknown"; }
                 }
@@ -193,6 +211,96 @@ public final class XdrBeforeSave {
                     + " already=" + already.get() + " unsupported=" + n + " noTmap=" + noTmap.get()
                     + " failures=" + failures.get());
     }
+    private static boolean hasStorageAbi(Class<?> storage, Class<?> picture) {
+        try {
+            Method save = storage.getDeclaredMethod("a", picture);
+            Method update = storage.getDeclaredMethod("c0", picture, ContentValues.class);
+            return save.getReturnType() == picture && update.getReturnType() == picture;
+        } catch (Throwable failure) { return false; }
+    }
+
+    /** Find the unique app class exposing Storage.a(CameraPicture) and c0(CameraPicture,ContentValues). */
+    private static Class<?> findStorage(ClassLoader loader, Class<?> picture) {
+        try {
+            String path = picture.getName().replace('.', '/') + ".class";
+            java.io.InputStream in = loader.getResourceAsStream(path);
+            if (in == null) return null;
+            java.io.File apk = null;
+            try {
+                java.net.URL url = loader.getResource(path);
+                if (url == null || !"jar".equals(url.getProtocol())) return null;
+                String spec = url.getPath();
+                int bang = spec.indexOf("!/");
+                if (bang < 0) return null;
+                String file = spec.substring(0, bang);
+                if (file.startsWith("file:")) file = file.substring(5);
+                apk = new java.io.File(java.net.URLDecoder.decode(file, "UTF-8"));
+            } finally { in.close(); }
+            if (apk == null || !apk.isFile()) return null;
+            Class<?> found = null;
+            java.util.zip.ZipFile zip = new java.util.zip.ZipFile(apk);
+            try {
+                java.util.Enumeration<? extends java.util.zip.ZipEntry> entries = zip.entries();
+                while (entries.hasMoreElements()) {
+                    String name = entries.nextElement().getName();
+                    if (!name.startsWith("classes") || !name.endsWith(".dex")) continue;
+                    java.io.InputStream dexIn = zip.getInputStream(zip.getEntry(name));
+                    java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+                    byte[] buf = new byte[8192];
+                    for (int n; (n = dexIn.read(buf)) > 0;) bos.write(buf, 0, n);
+                    dexIn.close();
+                    for (String cls : DexClasses.from(bos.toByteArray())) {
+                        if (cls.equals(picture.getName())) continue;
+                        try {
+                            Class<?> candidate = Class.forName(cls, false, loader);
+                            if (hasStorageAbi(candidate, picture)) {
+                                if (found != null && found != candidate) return null;
+                                found = candidate;
+                            }
+                        } catch (Throwable ignored) { }
+                    }
+                }
+            } finally { zip.close(); }
+            return found;
+        } catch (Throwable failure) { return null; }
+    }
+
+    /** Minimal DEX class-name reader: only returns classes defined in the given DEX. */
+    private static final class DexClasses {
+        static java.util.List<String> from(byte[] d) {
+            java.util.ArrayList<String> out = new java.util.ArrayList<>();
+            if (d == null || d.length < 112 || d[0] != 'd' || d[1] != 'e' || d[2] != 'x' || d[3] != 10) return out;
+            int stringsCount = le32(d, 56), stringsOff = le32(d, 60);
+            int typesCount = le32(d, 64), typesOff = le32(d, 68);
+            int classesCount = le32(d, 96), classesOff = le32(d, 100);
+            if (classesCount < 0 || classesCount > 200000 || stringsCount < 0 || stringsCount > 2000000) return out;
+            for (int i = 0; i < classesCount; i++) {
+                int at = classesOff + i * 32;
+                if (at + 4 > d.length) break;
+                int typeIdx = le32(d, at);
+                if (typeIdx < 0 || typeIdx >= typesCount) continue;
+                int strIdx = le32(d, typesOff + typeIdx * 4);
+                if (strIdx < 0 || strIdx >= stringsCount) continue;
+                int dataOff = le32(d, stringsOff + strIdx * 4);
+                if (dataOff < 0 || dataOff >= d.length) continue;
+                int p = dataOff;
+                while (p < d.length && (d[p] & 0x80) != 0) p++;
+                p++;
+                int end = p;
+                while (end < d.length && d[end] != 0) end++;
+                if (end <= p) continue;
+                String desc = new String(d, p, end - p, java.nio.charset.StandardCharsets.UTF_8);
+                if (desc.length() > 3 && desc.charAt(0) == 'L' && desc.charAt(desc.length() - 1) == ';')
+                    out.add(desc.substring(1, desc.length() - 1).replace('/', '.'));
+            }
+            return out;
+        }
+        private static int le32(byte[] d, int at) {
+            if (at < 0 || at + 4 > d.length) return -1;
+            return (d[at] & 0xff) | ((d[at + 1] & 0xff) << 8) | ((d[at + 2] & 0xff) << 16) | ((d[at + 3] & 0xff) << 24);
+        }
+    }
+
     private static void log(String message) {
         try { XposedBridge.log("[XdrBeforeSave] " + message); }
         catch (Throwable ignored) { /* Logging must never affect the original save. */ }

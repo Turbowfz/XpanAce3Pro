@@ -117,7 +117,7 @@ class SyntheticTests(unittest.TestCase):
             marker.write_bytes(b"caller data")
             with mock.patch.object(mp, "validate_evidence", side_effect=AssertionError("must not read")):
                 with self.assertRaises(cp.ConfigError) as exc:
-                    mp.build("x", "x", "x", "x", "x", out)
+                    mp.build("x", "x", "x", "x", out)
             self.assertEqual(exc.exception.code, "E_OUTPUT")
             self.assertEqual(marker.read_bytes(), b"caller data")
             self.assertEqual(list(out.iterdir()), [marker])
@@ -238,34 +238,63 @@ class RealStockTests(unittest.TestCase):
                 mp.read_pinned(tamper, mp.EVIDENCE["xpan_model"])
 
     def test_publish_contract_no_raw_assets_and_no_overwrite(self):
-        profiles = {p: result[0] for p, result in self.results.items()}
-        receipts = {p: result[1] for p, result in self.results.items()}
+        profiles = {"c16": self.results["c16"][0]}
+        originals = {"c16": self.originals["c16"]}
+        receipts = {"c16": self.results["c16"][1], "c17": copy.deepcopy(mp.C17_DYNAMIC)}
+        keys = {"profile_id", "model", "camera_version", "build_fingerprint",
+                "original_unit_sha256", "output_unit_sha256", "original_feature_sha256", "output_feature_sha256",
+                "original_vendor_sha256", "output_vendor_sha256", "sdk_sha256", "adapter_sha256"}
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "new"
-            mp.publish(out, profiles, self.originals, receipts)
+            mp.publish(out, profiles, originals, receipts)
             manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
-            self.assertEqual(manifest["module_version"], "2.1")
-            self.assertEqual(manifest["module_version_code"], 21)
+            self.assertEqual(manifest["module_version"], "2.4")
+            self.assertEqual(manifest["module_version_code"], 24)
             self.assertEqual(set(manifest["profiles"]), {"c16", "c17"})
+            self.assertEqual(manifest["profiles"]["c17"], mp.C17_DYNAMIC)
             self.assertFalse((out / "system").exists())
-            for platform in profiles:
-                folder = out / "payload/profiles" / platform
-                self.assertEqual({p.name for p in folder.iterdir()}, {*mp.FILES, "profile.props"})
-                props = dict(line.split("=", 1) for line in (folder / "profile.props").read_text().splitlines())
-                self.assertEqual(set(props), {"profile_id", "model", "camera_version", "build_fingerprint",
-                    "original_unit_sha256", "output_unit_sha256", "original_feature_sha256", "output_feature_sha256",
-                    "original_vendor_sha256", "output_vendor_sha256", "sdk_sha256", "adapter_sha256"})
-                self.assertEqual(props["model"], "PJX110")
+            self.assertEqual({p.name for p in (out / "originals").iterdir()}, {"c16"})
+            self.assertEqual({p.name for p in (out / "payload/profiles").iterdir()}, {"c16", "c17"})
+            # 2.4: C17 ships metadata only; the stock files are patched on the device.
+            self.assertEqual({p.name for p in (out / "payload/profiles/c17").iterdir()}, {"profile.props"})
+            self.assertFalse((out / "originals/c17").exists())
+            folder = out / "payload/profiles/c16"
+            self.assertEqual({p.name for p in folder.iterdir()}, {*mp.FILES, "profile.props"})
+            props = dict(line.split("=", 1) for line in (folder / "profile.props").read_text().splitlines())
+            self.assertEqual(set(props), keys)
+            self.assertEqual(props["model"], "PJX110")
+            c17 = dict(line.split("=", 1) for line in (out / "payload/profiles/c17/profile.props").read_text().splitlines())
+            self.assertEqual(set(c17), keys)
+            self.assertEqual((c17["profile_id"], c17["model"], c17["camera_version"]), ("c17", "PJX110", "7.x"))
+            self.assertEqual(json.loads((out / "profiles/c17/receipt.json").read_text(encoding="utf-8")),
+                             {"profile_id": "c17", "model": "PJX110", "camera_version": "7.x",
+                              "build_fingerprint": "dynamic",
+                              "dynamic_patch": mp.C17_DYNAMIC["dynamic_patch"], "files": {}, "hal_tested": False})
+            for platform in receipts:
                 assets = out / "profiles" / platform
                 self.assertEqual([p.name for p in assets.iterdir()], ["receipt.json"])
-                for name in mp.FILES:
-                    self.assertEqual((out / "originals" / platform / name).read_bytes(), self.originals[platform][name])
-                    self.assertEqual((folder / name).read_bytes(), profiles[platform][name])
+            for name in mp.FILES:
+                self.assertEqual((out / "originals/c16" / name).read_bytes(), originals["c16"][name])
+                self.assertEqual((folder / name).read_bytes(), profiles["c16"][name])
             snapshot = {str(p.relative_to(out)): p.read_bytes() for p in out.rglob("*") if p.is_file()}
             with self.assertRaises(cp.ConfigError):
-                mp.publish(out, profiles, self.originals, receipts)
+                mp.publish(out, profiles, originals, receipts)
             self.assertEqual(snapshot, {str(p.relative_to(out)): p.read_bytes() for p in out.rglob("*") if p.is_file()})
 
+    def test_publish_refuses_any_prebuilt_c17_configuration(self):
+        static = {p: result[0] for p, result in self.results.items()}
+        static_receipts = {p: result[1] for p, result in self.results.items()}
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "static-c17"
+            for profiles, originals, receipts in (
+                    (static, self.originals, static_receipts),
+                    ({"c16": static["c16"]}, self.originals, static_receipts),
+                    ({"c16": static["c16"]}, {"c16": self.originals["c16"]},
+                     {**static_receipts, "c17": {**mp.C17_DYNAMIC, "files": static_receipts["c17"]["files"]}})):
+                with self.subTest(profiles=sorted(profiles), originals=sorted(originals)):
+                    with self.assertRaises(cp.ConfigError):
+                        mp.publish(out, profiles, originals, receipts)
+                    self.assertFalse(out.exists())
 
 if __name__ == "__main__":
     unittest.main()

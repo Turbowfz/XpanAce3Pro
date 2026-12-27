@@ -75,18 +75,10 @@ final class ModuleGate {
             long now = source.elapsed();
             if (!force && token != null && verifiedAt >= 0 && now >= verifiedAt && now - verifiedAt < CACHE_MS)
                 return true;
-            String[] expected = expected(id);
-            if (expected == null || !"PJX110".equals(source.model())
-                    || !expected[0].equals(source.fingerprint()) || !expected[0].equals(profile.buildFingerprint)
+            // 2.3：只按机型与相机大版本（6.x/7.x）判定；不校验 ROM 指纹或文件哈希。
+            if (!"PJX110".equals(source.model())
                     || !sameGeneration(profile.cameraVersion, source.cameraVersion()))
-                return revoke("ROM/camera mismatch");
-            String[] libs = libraryPaths(source.libraries());
-            if (libs == null) return revoke("actual unit SDK path unverified or incompatible adapter path");
-            String[] paths = {CONFIG + "camera_unit_config", CONFIG + "camera_unit_feature_config.protobuf",
-                    CONFIG + "oplus_camera_config", libs[0], libs[1]};
-            for (int i = 0; i < paths.length; i++) {
-                if (!expected[i + 1].equals(source.hash(paths[i]))) return revoke("input hash mismatch: " + paths[i]);
-            }
+                return revoke("model/camera generation mismatch");
             if (!state.equals(state(id))) return revoke("readiness changed during qualification");
             token = state;
             verifiedAt = source.elapsed();

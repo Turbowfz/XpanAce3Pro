@@ -1,8 +1,10 @@
 #!/system/bin/sh
-# Xpan uninstall: keep app data, photos, camera settings and LSPosed's DB untouched.
-# APK-only cleanup helper. runtime.sh performs journal-proven mount teardown;
-# this helper never unmounts or deletes camera-private files or oc_active.enc.
-# It only removes com.xpanport.hook's installed APK for the owning instance.
+# Xpan uninstall: runtime.sh performs journal-proven mount teardown; this helper
+# restores the OPCameraPro completion files it replaced (backup only), clears the
+# camera app data through the package manager (so no X-Pan shell is left behind)
+# and uninstalls the com.xpanport.hook APK for the owning instance (no -k, so the
+# Hook's app data goes too). Photos, the LSPosed DB and camera-private files in
+# /data/data are never touched directly; the reset goes through "pm clear".
 #
 # Installer contract (installer NOT implemented here):
 #  * Serialize with mkdir /data/adb/xpan-lifecycle/lock (never steal a live lock).
@@ -275,6 +277,20 @@ restore_op() {
             rm -f "$TMP"; log "restore: 还原失败 $NAME"; FAIL=1
         fi
     done
+    # 随包替换过的 odm native（如 libBasicTonePhoto.so）：有备份就换回 OP 原字节。
+    for NAME in libBasicTonePhoto.so; do
+        SRC=$OC_BACK/$NAME
+        DST=$OC/system/odm/lib64/$NAME
+        [ -f "$SRC" ] || continue
+        [ -f "$DST" ] || { log "restore: 目标缺失 $NAME"; continue; }
+        cmp -s "$SRC" "$DST" && continue
+        TMP=$DST.xpan-restore.$$
+        if cp -f "$SRC" "$TMP" && chmod 0644 "$TMP" && mv -f "$TMP" "$DST"; then
+            log "restore: 已还原 $NAME"
+        else
+            rm -f "$TMP"; log "restore: 还原失败 $NAME"; FAIL=1
+        fi
+    done
     if [ -d "$OC_BACK/mirror" ] && [ ! -L "$OC_BACK/mirror" ]; then
         find "$OC_BACK/mirror" -type f > "$STATE/restore.list.$$" 2>/dev/null || : > "$STATE/restore.list.$$"
         while IFS= read -r SRC; do
@@ -315,6 +331,33 @@ clear_camera() {
         [ "$RC" = 0 ] && case "$OUT" in *Success*) ;; *) FAIL=1 ;; esac || FAIL=1
     done
     [ "$FAIL" = 0 ]
+}
+# 卸载收尾：三阶段全部完成、且模块目录确实缺席后，清掉本模块在 /data/adb 下
+# 的运行时残留（挂载日志、op-compat 备份、生命周期 token/进度、旧测试目录）。
+# uninstall.sh 先跑、KSU 稍后才删模块目录，所以那一刻目录还在，状态保留给
+# 开机守护；守护确认目录缺席后再执行本函数，避免 token 被提前删掉导致任务失效。
+final_cleanup() {
+    stage_done restore && stage_done camera && stage_done apk || {
+        log 'final cleanup: 阶段未全部完成，保留状态'; return 1; }
+    if ! absent; then
+        log 'final cleanup: 模块目录仍在，保留状态给开机守护'
+        return 0
+    fi
+    FAIL=0
+    for DIR in "$BASE"/xpan-*; do
+        [ -e "$DIR" ] || [ -L "$DIR" ] || continue
+        [ -L "$DIR" ] && { log "final cleanup: 跳过符号链接 ${DIR##*/}"; FAIL=1; continue; }
+        rm -rf "$DIR" || { log "final cleanup: 删除失败 ${DIR##*/}"; FAIL=1; }
+    done
+    for JOBFILE in "$JOB" "$GUARD_JOB"; do
+        [ -e "$JOBFILE" ] || continue
+        [ -L "$JOBFILE" ] && { log "final cleanup: 跳过符号链接 ${JOBFILE##*/}"; continue; }
+        grep -Fqx "XPAN_JOB_TOKEN='$TOKEN'" "$JOBFILE" 2>/dev/null || continue
+        rm -f "$JOBFILE" || { log "final cleanup: 删除失败 ${JOBFILE##*/}"; FAIL=1; }
+    done
+    [ "$FAIL" = 0 ] || { log 'final cleanup: 未完全清除，细节见上'; return 1; }
+    log 'final cleanup: 运行时残留已清除'
+    return 0
 }
 owns_job() {
     [ -f "$CUR_JOB" ] || return 1
@@ -503,6 +546,7 @@ else
     attempt
     RESULT=$?
     if [ "$RESULT" = 0 ] || [ "$RESULT" = 2 ]; then
+        [ "$RESULT" = 0 ] && final_cleanup
         remove_own_job
         RESULT=$?
     else
@@ -558,6 +602,7 @@ while [ "$N" -lt "$UNINSTALL_TRIES" ]; do
     attempt
     RESULT=$?
     if [ "$RESULT" = 0 ] || [ "$RESULT" = 2 ]; then
+        [ "$RESULT" = 0 ] && final_cleanup
         remove_own_job
         RESULT=$?
         unlock

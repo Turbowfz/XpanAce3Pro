@@ -334,7 +334,14 @@ public final class C17UiCheck {
   XpanC17Ui.InstallResult r=XpanC17Ui.install(missing,"7.013.51",gate);
   require(!r.installed&&r.registeredHooks==0&&XposedBridge.attempts==0,"late missing ABI registers zero hooks");
   require(!r.runtimeStatus().enabled&&!r.runtimeStatus().nativeReady,"missing ABI status is not enabled/pass");
-  require(!XpanC17Ui.install(C17UiCheck.class.getClassLoader(),"7.012.64",gate).installed,"exact version only");
+  // 2.4：只按 7.x 大版本门禁；跨代际/畸形版本拒绝，同代际小版本放行（同一 Gate 幂等）。
+  require(!XpanC17Ui.install(C17UiCheck.class.getClassLoader(),"8.013.51",gate).installed,"other generation accepted");
+  require(!XpanC17Ui.install(C17UiCheck.class.getClassLoader(),"6.020.876",gate).installed,"C16 version accepted");
+  require(!XpanC17Ui.install(C17UiCheck.class.getClassLoader(),"7.x",gate).installed,"malformed 7.x accepted");
+  XpanC17Ui.InstallResult same=XpanC17Ui.install(C17UiCheck.class.getClassLoader(),"7.012.64",gate);
+  require(same.installed && same.registeredHooks==5,"same-generation 7.x version refused");
+  require(XpanC17Ui.install(C17UiCheck.class.getClassLoader(),"7.013.51",gate)==same,"same gate not idempotent");
+  require(XpanC17Ui.install(C17UiCheck.class.getClassLoader(),"7.999.1",gate)==same,"same-generation 7.x version refused: 7.999.1");
   require(!XpanC17Ui.install(null,"7.013.51",gate).installed,"loader required");
   require(!XpanC17Ui.install(C17UiCheck.class.getClassLoader(),"7.013.51",null).installed,"gate required");
  }

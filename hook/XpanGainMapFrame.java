@@ -24,7 +24,8 @@ public final class XpanGainMapFrame {
     public interface Gate { boolean enabled(); }
     public enum Status { WAITING, PARAMS_APPLIED, SKIPPED, ORIGINAL_FAILED, GEOMETRY_MISMATCH, HOOK_FAILED }
     public static final int Y8 = 0x20203859;
-    private static final String VERSION = "7.013.51", EXTRA = "com.xpanport.hook.gain.frame";
+    private static final String VERSION = "7.x", EXTRA = "com.xpanport.hook.gain.frame";
+    private static boolean accepts(String version) { return version != null && version.matches("7\\.[0-9].*"); }
     private static final String FRAME_STYLE = "hassel_style_xpan_1";
     private static final String[] KEYS = {"gain_map_width", "gain_map_height", "gain_map",
             "gain_map_format", "image_stage_type"};
@@ -92,7 +93,7 @@ public final class XpanGainMapFrame {
 
     /** All coupled descriptors resolve without class initialization, then register inactive and commit. */
     public static synchronized InstallResult install(ClassLoader loader, String version, Gate gate) {
-        if (loader == null || gate == null || !VERSION.equals(version))
+        if (loader == null || gate == null || !accepts(version))
             return new InstallResult(false, 0, "refused: exact C17 version/loader and module Gate required", null);
         InstallResult prior = INSTALLS.get(loader);
         if (prior != null) return prior.owner.gate == gate ? prior : new InstallResult(false,
@@ -476,9 +477,15 @@ public final class XpanGainMapFrame {
         final Field[] coords, metrics;
         final Field c, s, v, wBits, x, q, r, o, p, d, color, texture, size, crop, json, watermarkMode, stage, type, infoMode, mode, lut, g;
         final Method w, e, cloneInfo, aiFrame, cropSize;
+        private static Class<?> pick(ClassLoader loader, String a, String b) throws ClassNotFoundException {
+            try { return Class.forName(a, false, loader); } catch (ClassNotFoundException e) { return Class.forName(b, false, loader); }
+        }
         Bindings(ClassLoader loader) throws Exception {
-            Class<?> helper = cls(loader, "ol.q0"), model = cls(loader, "zk.c");
-            holder = cls(loader, "ys.c"); info = cls(loader, "ys.g"); tag = cls(loader, "com.oplus.camera.device.CameraRequestTag");
+            // 7.x 新名：WatermarkAppHelper kl.u0 / WatermarkModel uk.d / WatermarkBitmapHold ss.c / WatermarkYuvInfo ss.g；
+            // 旧名 ol.q0 / zk.c / ys.c / ys.g 作为回退候选。
+            Class<?> helper = pick(loader, "kl.u0", "ol.q0"), model = pick(loader, "uk.d", "zk.c");
+            holder = pick(loader, "ss.c", "ys.c"); info = pick(loader, "ss.g", "ys.g"); tag = cls(loader, "com.oplus.camera.device.CameraRequestTag");
+            boolean newAbi = "kl.u0".equals(helper.getName());
             constructor = holder.getDeclaredConstructor(); if (!Modifier.isPublic(constructor.getModifiers())) throw new NoSuchMethodException("holder constructor access");
             coords = new Field[]{field(holder, "h", int.class), field(holder, "i", int.class), field(holder, "j", int.class), field(holder, "k", int.class)};
             metrics = new Field[]{field(holder, "m", int[].class), field(holder, "n", int[].class), field(holder, "z", int[].class), field(holder, "A", int[].class)};
@@ -486,10 +493,16 @@ public final class XpanGainMapFrame {
             wBits = field(holder, "w", Bitmap[].class); x = field(holder, "x", Bitmap[].class);
             q = field(holder, "q", long.class); r = field(holder, "r", long.class); o = field(holder, "o", Bitmap.class); p = field(holder, "p", Bitmap.class);
             d = field(holder, "D", int.class); color = field(holder, "E", String.class); texture = field(holder, "F", String.class);
-            size = field(info, "p", Size.class); crop = field(info, "k", Size.class); json = field(info, "z0", JSONObject.class);
-            watermarkMode = field(info, "y", int.class); stage = field(info, "Z", int.class); type = field(holder, "N", int.class);
+            size = field(info, "p", Size.class); crop = field(info, "k", Size.class);
+            json = field(info, newAbi ? "O" : "z0", JSONObject.class);
+            watermarkMode = field(info, newAbi ? "x" : "y", int.class);
+            stage = field(info, newAbi ? "N" : "Z", int.class);
+            type = field(holder, "N", int.class);
             infoMode = field(info, "e", String.class);
-            mode = field(tag, "C", String.class); lut = field(tag, "q", String.class); g = field(helper, "g", int.class);
+            // 7.x CameraRequestTag 字段重排：模式名在 B(String)，lut 在 s(String)；旧版 C/q。
+            mode = field(tag, newAbi ? "B" : "C", String.class);
+            lut = field(tag, newAbi ? "s" : "q", String.class);
+            g = field(helper, "g", int.class);
             w = method(helper, "w", holder, false, false, holder, Map.class, tag, int.class, Size.class);
             e = method(helper, "e", holder, false, false, holder, tag, Size.class, Bitmap.class, boolean.class);
             cropSize = method(helper, "h", Size.class, false, false, int.class);

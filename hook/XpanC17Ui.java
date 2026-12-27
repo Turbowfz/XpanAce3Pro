@@ -27,7 +27,8 @@ import de.robv.android.xposed.XposedBridge;
  * animations, or native cleanup are owned/rewritten here. Rendering still needs a device.
  */
 public final class XpanC17Ui {
-    public static final String CAMERA_VERSION = "7.013.51";
+    public static final String CAMERA_VERSION = "7.x";
+    public static boolean accepts(String version) { return version != null && version.matches("7\\.[0-9].*"); }
     private static final String FRAME = "com.xpanport.hook.c17.ui.create";
     private static final String RUN = "com.xpanport.hook.c17.ui.run";
     private static final WeakHashMap<ClassLoader, InstallResult> INSTALLS = new WeakHashMap<>();
@@ -70,8 +71,8 @@ public final class XpanC17Ui {
 
     /** Resolve the whole coupled ABI before ANY hook; failed optional installation stays dormant. */
     public static synchronized InstallResult install(ClassLoader loader, String version, Gate gate) {
-        if (loader == null || gate == null || !CAMERA_VERSION.equals(version)) {
-            return new InstallResult(false, 0, 0, "exact camera 7.013.51, app loader and gate required", null);
+        if (loader == null || gate == null || !accepts(version)) {
+            return new InstallResult(false, 0, 0, "camera 7.x, app loader and gate required", null);
         }
         InstallResult prior = INSTALLS.get(loader);
         if (prior != null) return prior;
@@ -212,8 +213,9 @@ public final class XpanC17Ui {
         Context context = read(manager);
         if (!"xpan".equals(context.name) || context.activity.get() != args[0] || context.ui.get() != ui
                 || context.container.get() != container || b.presenterView.get(presenter) != view
-                || b.presenterUi.get(presenter) != ui || b.presenterActivity.get(presenter) != args[0]
-                || b.presenterMode.get(presenter) != context.mode.get()
+                || (b.getPresenterUi != null && b.presenterUi(presenter) != ui)
+                || (b.getPresenterActivity != null && b.presenterActivity(presenter) != args[0])
+                || (b.presenterMode(presenter) != null && b.presenterMode(presenter) != context.mode.get())
                 || b.exposureOwner.get(args[3]) != presenter) return null;
         adopt(context); // Native e/N1/h can precede q3.X, but i5.a has ALREADY been committed.
         if (latest != null) latest.cancelled = true;
@@ -241,7 +243,7 @@ public final class XpanC17Ui {
                 || b.viewContainer.get(view) != actual.container.get()
                 || b.viewPresenter.get(view) != c.presenter.get()
                 || b.presenterView.get(c.presenter.get()) != view
-                || b.presenterMode.get(c.presenter.get()) != actual.mode.get();
+                || (b.presenterMode(c.presenter.get()) != null && b.presenterMode(c.presenter.get()) != actual.mode.get());
         if (!active()) return; // Revocation between read and write must leave original behavior intact.
         found.consumed = true;
         if (stale) {
@@ -370,47 +372,104 @@ public final class XpanC17Ui {
         Field containerOwner, containerActivity, state, filter, panel;
         Field jobKind, jobView, jobCallback, filterListener, filterListenerOwner, panelListenerOwner;
         Field filterList, panelList, panelCallbacks;
+        private static Class<?> pick(String... candidates) throws ClassNotFoundException {
+            ClassNotFoundException last = null;
+            for (String name : candidates) {
+                try { return Class.forName(name, false, activeLoader); }
+                catch (ClassNotFoundException e) { last = e; }
+            }
+            throw last != null ? last : new ClassNotFoundException("no candidate class");
+        }
+        private static ClassLoader activeLoader;
+        boolean newAbi;
+        Method getPresenterUi, getPresenterActivity;
         void resolve(ClassLoader loader) throws Exception {
+            activeLoader = loader;
             String app = "com.oplus.camera.";
-            Class<?> ui = cls(loader, app + "protocal.ui.a"), n6 = cls(loader, app + "n6");
-            Class<?> main = cls(loader, "gp.t2"), mainImpl = cls(loader, "gp.b1");
-            Class<?> manager = cls(loader, "cm.q3"), runningClass = cls(loader, "cm.i5");
-            Class<?> mode = cls(loader, app + "module.BaseMode"), basePresenter = cls(loader, "ic.w");
-            Class<?> baseView = cls(loader, "dl.j"), view = cls(loader, "dl.w"), provider = cls(loader, "dl.j$f");
-            presenter = cls(loader, "bl.d"); container = cls(loader, "uq.l");
-            Class<?> exposure = cls(loader, "bl.d$b"), job = cls(loader, "androidx.lifecycle.g");
+            // 7.x 接口改名为 w6（CameraCoreInterface）；旧 n6 作为回退。
+            Class<?> ui = cls(loader, app + "protocal.ui.a");
+            Class<?> n6;
+            try { n6 = cls(loader, app + "w6"); } catch (ClassNotFoundException e) { n6 = cls(loader, app + "n6"); }
+            Class<?> main = pick("bp.s2", "gp.t2"), mainImpl = pick("bp.b1", "gp.b1");
+            Class<?> manager = pick("xl.u4", "cm.q3"), runningClass = pick("xl.b6", "cm.i5");
+            Class<?> mode = cls(loader, app + "module.BaseMode"), basePresenter = pick("com.oplus.camera.feature.arch.mvp.t", "ic.w");
+            Class<?> baseView = pick("yk.g", "dl.j"), view = pick("yk.r", "dl.w");
+            Class<?> provider = Class.forName(baseView.getName() + "$f", false, loader);
+            presenter = pick("wk.e", "bl.d"); container = pick("oq.m", "uq.l");
+            Class<?> exposure = Class.forName(presenter.getName() + "$b", false, loader), job = cls(loader, "androidx.lifecycle.g");
+            // UI 容器接口：7.x 为 do.a，旧版为 io.a；由容器的接口关系反推，避免只写死一个新名。
+            Class<?> uiContainerIface;
+            try { uiContainerIface = cls(loader, "do.a"); }
+            catch (ClassNotFoundException e) { uiContainerIface = cls(loader, "io.a"); }
+            if (!uiContainerIface.isAssignableFrom(container)) {
+                // 容器实现了哪个候选接口，就以哪个作为字段类型锚点（两代接口方法相同：清理/状态）。
+                uiContainerIface = container;
+                for (Class<?> candidate : container.getInterfaces()) {
+                    String name = candidate.getName();
+                    if (name.equals("do.a") || name.equals("io.a")) { uiContainerIface = candidate; break; }
+                }
+            }
+            newAbi = "oq.m".equals(container.getName()) || "bp.s2".equals(main.getName());
             if (!main.isAssignableFrom(mainImpl) || !ui.isAssignableFrom(main) || !baseView.isAssignableFrom(view)
                     || !basePresenter.isAssignableFrom(presenter) || !provider.isAssignableFrom(presenter)
-                    || !cls(loader, "io.a").isAssignableFrom(container) || !Runnable.class.isAssignableFrom(job)) {
+                    || !uiContainerIface.isAssignableFrom(container) || !Runnable.class.isAssignableFrom(job)) {
                 throw new IllegalStateException("native C17 class hierarchy mismatch");
             }
-            constructor(presenter, int.class, Activity.class, ui, String.class);
-            constructor(container, Activity.class, n6, cls(loader, "mo.o"), cls(loader, app + "protocal.ui.context.EventMessageUIContainerContext"));
+            if ("wk.e".equals(presenter.getName())) constructor(presenter, Activity.class, String.class, int.class, ui);
+            else constructor(presenter, int.class, Activity.class, ui, String.class);
+            if ("oq.m".equals(container.getName())) {
+                constructor(container, Activity.class, n6, cls(loader, "ho.p"), cls(loader, app + "protocal.ui.context.EventMessageUIContainerContext"));
+            } else {
+                constructor(container, Activity.class, n6, cls(loader, "mo.o"), cls(loader, app + "protocal.ui.context.EventMessageUIContainerContext"));
+            }
             create = method(view, "h", void.class, Activity.class, ui, provider, exposure);
             destroy = method(view, "i", void.class); run = method(job, "run", void.class);
-            commit = method(manager, "X", void.class);
+            commit = method(manager, "xl.u4".equals(manager.getName()) ? "U" : "X", void.class);
             jobConstructor = constructor(job, int.class, Object.class, Object.class);
-            getContainer = method(ui, "gf", container); getManager = method(n6, "e0", manager);
-            getUi = method(n6, "Y", mainImpl);
-            method(container, "b7", void.class); method(container, "uh", void.class, int.class);
-            method(container, "R5", void.class, String.class, boolean.class); method(container, "sh", void.class);
+            boolean newUi = "oq.m".equals(container.getName());
+            boolean newMain = "bp.s2".equals(main.getName());
+            getContainer = method(ui, newMain ? "nf" : "gf", container);
+            getManager = method(n6, newMain ? "d0" : "e0", manager);
+            getUi = method(n6, newMain ? "X" : "Y", mainImpl);
+            if (newUi) {
+                method(container, "w7", void.class, int.class);
+                method(container, "Fh", void.class, int.class);
+                method(container, "a6", void.class, String.class, boolean.class);
+                // 新 oq.m 的 sh()Z 是新语义；旧 sh()V(removeViewFromRoot) 对应 Dh()V。
+                method(container, "Dh", void.class);
+            } else {
+                method(container, "b7", void.class); method(container, "uh", void.class, int.class);
+                method(container, "R5", void.class, String.class, boolean.class); method(container, "sh", void.class);
+            }
             running = field(manager, "a", runningClass); runningMode = field(runningClass, "a", mode);
-            modeName = field(mode, "U0", String.class); modeActivity = field(mode, "Z0", Activity.class);
-            managerOwner = field(manager, "X", n6); managerActivity = field(manager, "E0", Activity.class);
+            modeName = field(mode, newAbi ? "j0" : "U0", String.class);
+            modeActivity = field(mode, newAbi ? "o0" : "Z0", Activity.class);
+            managerOwner = field(manager, "xl.u4".equals(manager.getName()) ? "L" : "X", n6);
+            managerActivity = field(manager, "xl.u4".equals(manager.getName()) ? "T" : "E0", Activity.class);
             uiActivity = field(main, "b", Activity.class);
-            presenterView = field(presenter, "M", baseView); presenterUi = field(basePresenter, "e", ui);
-            presenterActivity = field(basePresenter, "f", Activity.class);
-            presenterMode = field(basePresenter, "a", cls(loader, "xg.a")); exposureOwner = field(exposure, "a", presenter);
+            if ("com.oplus.camera.feature.arch.mvp.t".equals(basePresenter.getName())) {
+                // 7.x BaseFeaturePresenter 字段为 private，旧名反射不可用；新 XPanPresenter(wk.e)
+                // 自己保存 b:ViewManager 与 n:Exposure 回调；只校验 view 绑定与 exposure 归属。
+                presenterView = field(presenter, "b", baseView);
+                exposureOwner = field(exposure, "a", presenter);
+                presenterUi = null; presenterActivity = null; presenterMode = null;
+                getPresenterUi = null; getPresenterActivity = null;
+            } else {
+                presenterView = field(presenter, "M", baseView); presenterUi = field(basePresenter, "e", ui);
+                presenterActivity = field(basePresenter, "f", Activity.class);
+                presenterMode = field(basePresenter, "a", cls(loader, "xg.a")); exposureOwner = field(exposure, "a", presenter);
+                getPresenterUi = null; getPresenterActivity = null;
+            }
             viewActivity = field(baseView, "x", Activity.class); viewUi = field(baseView, "y", ui);
-            viewPresenter = field(baseView, "z", provider); viewContainer = field(view, "T", cls(loader, "io.a"));
+            viewPresenter = field(baseView, "z", provider); viewContainer = field(view, "T", uiContainerIface);
             containerOwner = field(container, "g", n6); containerActivity = field(container, "f", Activity.class);
-            state = field(container, "C0", int.class);
+            state = field(container, newUi ? "R" : "C0", int.class);
             jobKind = field(job, "a", int.class); jobView = field(job, "c", Object.class); jobCallback = field(job, "b", Object.class);
             Class<?> fv = cls(loader, app + "feature.xpan.view.widget.XpanPhysicalFilterView");
             Class<?> fp = cls(loader, app + "feature.xpan.view.widget.c");
-            filter = field(container, "B", fv); panel = field(container, "C", fp);
+            filter = field(container, newUi ? "A" : "B", fv); panel = field(container, newUi ? "B" : "C", fp);
             viewFilter = field(view, "X", fv); viewPanel = field(view, "Y", fp);
-            filterListenerClass = cls(loader, "dl.s"); panelListener = cls(loader, "dl.t");
+            filterListenerClass = pick("yk.n", "dl.s"); panelListener = pick("yk.o", "dl.t");
             Class<?> listener = cls(loader, app + "feature.xpan.view.widget.XpanPhysicalFilterView$d");
             if (!View.class.isAssignableFrom(fv) || !View.class.isAssignableFrom(fp)
                     || !listener.isAssignableFrom(filterListenerClass) || !listener.isAssignableFrom(panelListener)) {
@@ -419,7 +478,21 @@ public final class XpanC17Ui {
             filterListener = field(fv, "n", listener); filterListenerOwner = field(filterListenerClass, "a", view);
             panelListenerOwner = field(panelListener, "a", view);
             filterList = field(fv, "e", List.class); panelList = field(fp, "c", List.class);
-            panelCallbacks = field(fp, "q", ArrayList.class);
+            panelCallbacks = field(fp, newUi ? "s" : "q", ArrayList.class);
+        }
+        Object presenterUi(Object value) throws Exception {
+            return getPresenterUi != null ? getPresenterUi.invoke(value) : presenterUi.get(value);
+        }
+        Object presenterActivity(Object value) throws Exception {
+            return getPresenterActivity != null ? getPresenterActivity.invoke(value) : presenterActivity.get(value);
+        }
+        Object presenterMode(Object value) throws Exception {
+            return presenterMode != null ? presenterMode.get(value) : null;
+        }
+        private static Method findMethod(Class<?> owner, String name) throws NoSuchMethodException {
+            Method m = owner.getDeclaredMethod(name);
+            m.setAccessible(true);
+            return m;
         }
         Class<?> cls(ClassLoader loader, String name) throws ClassNotFoundException {
             current = name; return Class.forName(name, false, loader);

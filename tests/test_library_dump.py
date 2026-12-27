@@ -210,78 +210,55 @@ class LibraryDumpTests(unittest.TestCase):
             with self.subTest(bound=index):
                 self.assert_rejects(diagnostic)
 
-    def test_qualify_uses_only_attested_parent_and_pinned_adapter_footprint(self):
-        # Only external dependencies are inert functions. Record the exact paths
-        # reaching hash checks without creating fake system/PM/mount executables.
+    def test_qualify_gates_only_model_and_camera_generation_in_2_4(self):
+        # 2.4：xpan_qualify 只要求 PJX110 + 相机大版本（6.x / 7.x）；不再校验 SDK 路径/内容哈希，
+        # 也不再按 ROM 指纹或配置哈希拒绝。dumpsys 的库列表仍会被解析记录，但不作为门禁。
         script = self.work / "qualify.sh"
         qualify = self.qualify.replace("xpan_bounded getprop", "qualification_input getprop")
         qualify = qualify.replace("xpan_bounded dumpsys", "qualification_input dumpsys")
         script.write_text(self.bounded + self.parser + self.sdk + qualify + r"""
 qualification_input() {
     case "$1:$2" in
-        getprop:ro.product.model) printf 'PJX110\n' ;;
-        getprop:ro.build.fingerprint) printf 'fixture-rom\n' ;;
+        getprop:ro.product.model) printf '%s\n' "${TEST_MODEL-PJX110}" ;;
         dumpsys:package)
-            printf '  Package [com.oplus.camera] (fixture):\n    versionName=7.013.51\n'
+            printf '  Package [com.oplus.camera] (fixture):\n    versionName=%s\n' "${TEST_CAMERA-7.012.379}"
             command awk '{ print }' ./input.txt ;;
         *) return 91 ;;
     esac
 }
 xpan_load_profile() {
-    X_CAMERA=7.013.51; X_ROM=fixture-rom
-    X_SDK_HASH=d2b20133252414e26ac7c68255c76fa61cf41826c3b63d423a14c1187af42899
-    X_ADAPTER_HASH=7418d59955746d8aca56438a5e0e26e1f08ff6ae4d0cacc22057d0041b12aac4
-}
-xpan_framework_hash() {
-    printf '%s\n' "$1"
     case "$1" in
-        */com.oplus.camera.unit.sdk.jar) X_HASH=$X_SDK_HASH ;;
-        */com.oplus.camera.unit.sdk.adapter.jar) X_HASH=$X_ADAPTER_HASH ;;
-        *) return 92 ;;
-    esac
-    case "${TEST_HASH:-}:$1" in
-        missing-adapter:*/com.oplus.camera.unit.sdk.adapter.jar) return 1 ;;
-        wrong-adapter:*/com.oplus.camera.unit.sdk.adapter.jar) X_HASH=wrong ;;
-        c16-sdk:*/com.oplus.camera.unit.sdk.jar)
-            X_HASH=37a13d408f7ee95b8e954c2ef11c44a0aee433da45958cc7ddb80c688e0692c6 ;;
-        c16-adapter:*/com.oplus.camera.unit.sdk.adapter.jar)
-            X_HASH=ac0b595faae8d3f684aa457f223fbfb0f167f0d0e0cc461ef08dbbe52d6e61cf ;;
+        c16) X_CAMERA=6.020.876 ;;
+        c17) X_CAMERA=7.x ;;
+        *) return 1 ;;
     esac
 }
-xpan_role() { X_SOURCE=fixture-$1; X_OUT=fixture-hash; }
-xpan_hash() { X_HASH=fixture-hash; }
 X_SECONDS=2
 xpan_qualify
 """, encoding="utf-8", newline="\n")
-        overlay_sdk = OVERLAY + "/" + Path(SDK).name
-        overlay_adapter = OVERLAY + "/" + Path(ADAPTER).name
-        for diagnostic, expected in ((CAPTURE, [SDK, ADAPTER]),
-                                     (bracket(SDK, ADAPTER), [SDK, ADAPTER]),
-                                     (block(SDK, ADAPTER), [SDK, ADAPTER]),
-                                     (bracket(overlay_sdk), [overlay_sdk, overlay_adapter]),
-                                     (CAPTURE.replace(SDK, overlay_sdk), [overlay_sdk, overlay_adapter])):
-            with self.subTest(diagnostic=diagnostic):
-                result = self.run_script(script, diagnostic)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(result.stdout, "".join(p + "\n" for p in expected))
-        for diagnostic in (bracket(ADAPTER), bracket(SDK, overlay_adapter),
-                           bracket(SDK, SDK), bracket("/system/framework/" + Path(SDK).name),
-                           CAPTURE + "    usesLibraryFiles=[" + SDK + "]\n"):
-            with self.subTest(diagnostic=diagnostic):
-                result = self.run_script(script, diagnostic)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertEqual(result.stdout, "")
-        for mismatch in ("missing-adapter", "wrong-adapter", "c16-sdk", "c16-adapter"):
-            self.env["TEST_HASH"] = mismatch
+        # 6.x 与 7.x 两台相机都通过，与 SDK/库列表内容无关。
+        for camera in ("6.020.876", "7.012.379", "7.013.51", "7.999.1"):
+            self.env["TEST_CAMERA"] = camera
             try:
-                for diagnostic in (CAPTURE, bracket(SDK, ADAPTER)):
-                    with self.subTest(mismatch=mismatch, diagnostic=diagnostic):
+                for diagnostic in (CAPTURE, bracket(SDK, ADAPTER), "", block(SDK)):
+                    with self.subTest(camera=camera, diagnostic=diagnostic[:40]):
                         result = self.run_script(script, diagnostic)
-                        self.assertNotEqual(result.returncode, 0)
-                        expected = [SDK, ADAPTER]
-                        self.assertEqual(result.stdout, "".join(p + "\n" for p in expected))
+                        self.assertEqual(result.returncode, 0, result.stderr)
             finally:
-                self.env.pop("TEST_HASH", None)
+                self.env.pop("TEST_CAMERA", None)
+        # 非 6.x/7.x 的相机与错误机型必须拒绝。
+        for wrong in ("8.001.000", "5.999.1", "7", "", "10.1.1"):
+            self.env["TEST_CAMERA"] = wrong
+            try:
+                result = self.run_script(script, CAPTURE)
+                self.assertNotEqual(result.returncode, 0, wrong)
+            finally:
+                self.env.pop("TEST_CAMERA", None)
+        self.env["TEST_MODEL"] = "PLK110"
+        try:
+            self.assertNotEqual(self.run_script(script, CAPTURE).returncode, 0)
+        finally:
+            self.env.pop("TEST_MODEL", None)
 
 
 if __name__ == "__main__":

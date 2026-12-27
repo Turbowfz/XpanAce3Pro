@@ -119,7 +119,9 @@ class XpanGainMapFrameTests(unittest.TestCase):
         self.assertIn("Class.forName(name, false, loader)", source)
         self.assertIn("nativePixelsVerified = false", source)
         self.assertIn("scope.remove()", source)
-        self.assertIn('field(tag, "C", String.class)', source)
+        # 2.4：字段按新旧 ABI 分支（旧 C/q、新 B/s），不再只有单个硬编码字面量。
+        self.assertIn('mode = field(tag, newAbi ? "B" : "C", String.class)', source)
+        self.assertIn('lut = field(tag, newAbi ? "s" : "q", String.class)', source)
         self.assertIn('b.aiFrame.invoke(null, s.lut)', source)
         self.assertNotIn('"xpan".equals(s.lut)', source)
         for forbidden in ("setThrowable(", "invokeOriginalMethod", "getDeclaredFields(",
@@ -134,7 +136,8 @@ class XpanGainMapFrameTests(unittest.TestCase):
         self.assertEqual(source.count("p.setResult(Boolean.TRUE)"), 1)
         self.assertIn("call.owner != f || call.previous != null", source)
         self.assertIn('FRAME_STYLE = "hassel_style_xpan_1"', source)
-        self.assertIn('field(info, "y", int.class)', source)
+        self.assertIn('watermarkMode = field(info, newAbi ? "x" : "y", int.class)', source)
+        self.assertIn('stage = field(info, newAbi ? "N" : "Z", int.class)', source)
         self.assertIn('field(holder, "N", int.class)', source)
         self.assertIn("size.equals(crop)", source)
         self.assertNotRegex(source, r"(?:allocate|fill|copy|release|cropSize)\.invoke\([^)]*\)".replace("|cropSize", ""))
@@ -821,7 +824,8 @@ public final class GainFrameCheck {
   }
   public static void main(String[] args) throws Throwable {
     String scenario=args[0];ClassLoader loader=GainFrameCheck.class.getClassLoader();TestGate gate=new TestGate();
-    for(String wrong:new String[]{null,"","6.020.876","7.013.510","7.013.51-extra"})check(!XpanGainMapFrame.install(loader,wrong,gate).installed,"inexact version accepted");
+    // 2.4：只按 7.x 大版本门禁；跨代际/畸形版本拒绝，同代际小版本放行（见末尾 generation 检查）。
+    for(String wrong:new String[]{null,"","6.020.876","8.013.51","7.x","70.1"," 7.013.51"})check(!XpanGainMapFrame.install(loader,wrong,gate).installed,"non-7.x version accepted");
     check(!XpanGainMapFrame.install(null,"7.013.51",gate).installed && !XpanGainMapFrame.install(loader,"7.013.51",null).installed,"missing loader/Gate accepted");
     if(scenario.startsWith("rollback") || scenario.equals("null_handle") || scenario.equals("classifier_rollback")) {
       XposedBridge.failAt=scenario.equals("classifier_rollback")?3:2;XposedBridge.failUnhook=scenario.equals("rollback_failure");XposedBridge.nullHandle=scenario.equals("null_handle");

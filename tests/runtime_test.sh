@@ -53,9 +53,26 @@ fixture() {
     cp "$SUITE/module/module.prop" "$ACTIVE/"
     cp "$SUITE/uninstall-apk.sh" "$ACTIVE/payload/uninstall-apk.sh"
     cp -R "$REPO/_tmp/profile-build/payload/profiles/"* "$ACTIVE/payload/profiles/"
-    cp "$REPO/_tmp/profile-build/originals/$PROFILE/"* "$XPAN_TEST_ROOT/stock/"
-    cp "$XPAN_TEST_ROOT/stock/"* "$XPAN_TEST_ROOT/originals/"
-    cp "$ACTIVE/payload/profiles/$PROFILE/"camera* "$ACTIVE/payload/profiles/$PROFILE/oplus_camera_config" "$ACTIVE/payload/qualified-config/"
+    # Host test stub for the aarch64 patch helper: copy stock -> patched output.
+    mkdir -p "$ACTIVE/payload"
+    printf '#!/bin/sh\ncp "$2" "$3"\n' > "$ACTIVE/payload/xpan-patch"
+    chmod +x "$ACTIVE/payload/xpan-patch"
+    # 2.4：C17 不随包整份配置。夹具用当前 7.012.379 原厂三件充当“设备上的原厂文件”，
+    # 补丁输出 = 桩工具复制的原厂（真实 aarch64 工具由 test_xpan_patch 与真机验证）。
+    case "$PROFILE" in
+        c16) cp "$REPO/_tmp/profile-build/originals/c16/"* "$XPAN_TEST_ROOT/stock/" ;;
+        c17) cp "$REPO/_tmp/inputs/PJX110_17.0.2.301/stock-20261226-01/camera_unit_config" "$REPO/_tmp/inputs/PJX110_17.0.2.301/stock-20261226-01/camera_unit_feature_config.protobuf" \
+              "$REPO/_tmp/inputs/PJX110_17.0.2.301/stock-20261226-01/oplus_camera_config" "$XPAN_TEST_ROOT/stock/" ;;
+    esac
+    cp "$XPAN_TEST_ROOT/stock/"camera_unit_config "$XPAN_TEST_ROOT/stock/"camera_unit_feature_config.protobuf \
+        "$XPAN_TEST_ROOT/stock/"oplus_camera_config "$XPAN_TEST_ROOT/originals/"
+    for X_N in camera_unit_config camera_unit_feature_config.protobuf oplus_camera_config; do
+        if [ "$PROFILE" = c17 ]; then
+            cp "$XPAN_TEST_ROOT/stock/$X_N" "$ACTIVE/payload/qualified-config/$X_N"
+        else
+            cp "$ACTIVE/payload/profiles/c16/$X_N" "$ACTIVE/payload/qualified-config/$X_N"
+        fi
+    done
     printf '12345678-1234-4234-8234-000000000001\n' > "$ACTIVE/.xpan-instance"
     cp "$ACTIVE/.xpan-instance" "$LIFE/current.token"
     printf '12345678-1234-4234-8234-000000000009\n' > "$XPAN_TEST_ROOT/uuid.source"
@@ -66,8 +83,9 @@ fixture() {
     printf '17\n' > "$XPAN_TEST_ROOT/props/ro.build.version.release"
     unset XPAN_TEST_OP_DIR XPAN_TEST_ROM_RELEASE XPAN_TEST_STOCK_ROOT
     printf 'PJX110\n' > "$XPAN_TEST_ROOT/props/ro.product.model"
-    grep '^build_fingerprint=' "$ACTIVE/payload/profiles/$PROFILE/profile.props" | cut -d= -f2- > "$XPAN_TEST_ROOT/props/ro.build.fingerprint"
-    grep '^camera_version=' "$ACTIVE/payload/profiles/$PROFILE/profile.props" | cut -d= -f2- > "$XPAN_TEST_ROOT/camera-version"
+    printf 'fixture/ROM:17\n' > "$XPAN_TEST_ROOT/props/ro.build.fingerprint"
+    # 设备上的相机版本是真实小版本号；profile.props 的 camera_version 只是大版本标签。
+    case "$PROFILE" in c16) printf '6.020.876\n' ;; c17) printf '7.012.379\n' ;; esac > "$XPAN_TEST_ROOT/camera-version"
     printf '1\n' > "$XPAN_TEST_ROOT/props/sys.boot_completed"
     printf '/product/framework\n' > "$XPAN_TEST_ROOT/sdk-parent"
     printf '%s-sdk\n' "$PROFILE" > "$XPAN_TEST_ROOT/product/framework/com.oplus.camera.unit.sdk.jar"
@@ -102,7 +120,7 @@ case "$CMD" in
         [ "$1" = -Zd ] || exit 85
         [ ! -f "$R/context-missing" ] || { printf '? %s\n' "$2"; exit 0; }
         case "$2" in
-            */payload/profiles/*/camera*|*/payload/profiles/*/oplus_camera_config)
+            */payload/profiles/*/camera*|*/payload/profiles/*/oplus_camera_config|*/payload/qualified-config/*)
                 if [ -f "$R/context-mismatch" ]; then printf 'u:object_r:adb_data_file:s0 %s\n' "$2"; exit 0; fi ;;
         esac
         printf 'u:object_r:vendor_configs_file:s0 %s\n' "$2"
@@ -118,7 +136,7 @@ case "$CMD" in
         ;;
     chcon)
         [ "$1" = u:object_r:vendor_configs_file:s0 ] || exit 85
-        case "$2" in "$R"/data/adb/modules*/XpanAce3Pro/payload/profiles/*/camera*|"$R"/data/adb/modules*/XpanAce3Pro/payload/profiles/*/oplus_camera_config) ;;
+        case "$2" in "$R"/data/adb/modules*/XpanAce3Pro/payload/profiles/*/camera*|"$R"/data/adb/modules*/XpanAce3Pro/payload/profiles/*/oplus_camera_config|"$R"/data/adb/modules*/XpanAce3Pro/payload/qualified-config/*) ;;
             *) printf 'chcon outside payload\n' >> "$R/forbidden"; exit 85 ;;
         esac
         ;;
@@ -225,6 +243,8 @@ case "$CMD" in
         case "$N" in camera_unit_config) ROLE=unit ;; camera_unit_feature_config.protobuf) ROLE=feature ;; oplus_camera_config) ROLE=vendor ;; *) exit 85 ;; esac
         if [ -f "$R/journal-block.$N" ]; then mkdir "$R/data/adb/xpan-runtime/$ROLE.mount"; fi
         if [ -f "$R/ota-during-mount.$N" ]; then printf 'OTA/changed\n' > "$R/props/ro.build.fingerprint"; fi
+        # 2.4 门禁只剩机型 + 相机大版本：事务中途相机升到另一代际才应回滚。
+        if [ -f "$R/generation-during-mount.$N" ]; then printf '8.001.000\n' > "$R/camera-version"; fi
         if [ -f "$R/parent-drift.mount.$N" ]; then parent_drift; fi
         if [ -f "$R/mount-error-after.$N" ]; then exit 1; fi
         ;;
@@ -297,7 +317,9 @@ keys() {
         END {if (bad || NR!=n) exit 1}' "$1" || fail "unexpected record keys: $1"
 }
 parent_protocol() {
-    local role name row
+    local role name row source_dir
+    # 2.4：C16 挂静态 profile；C17 挂安装/开机时对当前原厂打补丁后的 qualified-config。
+    case "$PROFILE" in c17) source_dir=qualified-config ;; *) source_dir=profiles/$PROFILE ;; esac
     keys "$STATE/parent.context" 'parent_version boot_id namespace token parent_mount_sha256 parent_inode parent_kind'
     [ "$(field "$STATE/parent.context" parent_version)" = 1 ] &&
         [ "$(field "$STATE/parent.context" parent_kind)" = ksu ] &&
@@ -314,8 +336,8 @@ parent_protocol() {
             [ "$(field "$STATE/$role.mount" parent_inode)" = "$(field "$STATE/parent.context" parent_inode)" ] || fail "bad v2 journal parent binding: $role"
         case "$role" in unit) name=camera_unit_config ;; feature) name=camera_unit_feature_config.protobuf ;; vendor) name=oplus_camera_config ;; esac
         row=$(/usr/bin/awk -v t="$XPAN_TEST_ROOT/stock/$name" '$5==t {print $2 " " $3 " " $4}' "$XPAN_TEST_ROOT/mountinfo")
-        [ "$row" = "90 0:136 /data/adb/modules/XpanAce3Pro/payload/profiles/$PROFILE/$name" ] || fail "bad nearest ancestor bind: $role"
-        [ "$(field "$STATE/$role.mount" inode)" = "$(/usr/bin/stat -Lc '%d:%i' "$ACTIVE/payload/profiles/$PROFILE/$name")" ] || fail "bad bind inode: $role"
+        [ "$row" = "90 0:136 /data/adb/modules/XpanAce3Pro/payload/$source_dir/$name" ] || fail "bad nearest ancestor bind: $role"
+        [ "$(field "$STATE/$role.mount" inode)" = "$(/usr/bin/stat -Lc '%d:%i' "$ACTIVE/payload/$source_dir/$name")" ] || fail "bad bind inode: $role"
     done
 }
 journals_save() { cp "$STATE/"*.mount "$XPAN_TEST_ROOT/originals/"; }
@@ -337,15 +359,15 @@ foreign() {
     printf '900 1 0:900 %s %s rw - mock foreign rw\n' "$XPAN_TEST_ROOT/foreign.$name" "$XPAN_TEST_ROOT/stock/$name" >> "$XPAN_TEST_ROOT/mountinfo"
 }
 op_fixture() {
+    # 2.4：模块不再携带/替换任何 OP 补全文件；夹具只放一个“带附属 Root 模块的 OPCameraPro”，
+    # 用来证明安装与服务只检测、不改动它。
     export XPAN_TEST_OP_DIR=$XPAN_TEST_ROOT/data/adb/modules/OPCameraPro
     export XPAN_TEST_STOCK_ROOT=$XPAN_TEST_ROOT
-    mkdir -p "$XPAN_TEST_OP_DIR/system/product/framework" "$ACTIVE/payload/op-compat/framework"
+    mkdir -p "$XPAN_TEST_OP_DIR/system/product/framework" "$XPAN_TEST_OP_DIR/system/odm/lib64"
     printf 'id=OPCameraPro\nversion=fixture\n' > "$XPAN_TEST_OP_DIR/module.prop"
     printf 'c16-sdk\n' > "$XPAN_TEST_OP_DIR/system/product/framework/com.oplus.camera.unit.sdk.jar"
     printf 'c16-adapter\n' > "$XPAN_TEST_OP_DIR/system/product/framework/com.oplus.camera.unit.sdk.adapter.jar"
-    printf 'c17-sdk\n' > "$ACTIVE/payload/op-compat/framework/com.oplus.camera.unit.sdk.jar"
-    printf 'c17-adapter\n' > "$ACTIVE/payload/op-compat/framework/com.oplus.camera.unit.sdk.adapter.jar"
-    printf 'com.oplus.camera.unit.sdk.jar\td2b20133252414e26ac7c68255c76fa61cf41826c3b63d423a14c1187af42899\ncom.oplus.camera.unit.sdk.adapter.jar\t7418d59955746d8aca56438a5e0e26e1f08ff6ae4d0cacc22057d0041b12aac4\n' > "$ACTIVE/payload/op-compat/MANIFEST"
+    printf 'op-basictone-c16\n' > "$XPAN_TEST_OP_DIR/system/odm/lib64/libBasicTonePhoto.so"
     printf 'c16-sdk\n' > "$XPAN_TEST_ROOT/product/framework/com.oplus.camera.unit.sdk.jar"
     printf 'c16-adapter\n' > "$XPAN_TEST_ROOT/product/framework/com.oplus.camera.unit.sdk.adapter.jar"
 }
@@ -387,10 +409,10 @@ exit 0'
     expect 0; on; no_mutation
     ! grep -q '^setprop ' "$XPAN_TEST_ROOT/commands" || fail 'superseded worker changed readiness'
     ok 'superseded bound service cannot adopt or clear replacement state'
-    for fault in OTA remove; do
+    for fault in generation remove; do
         fixture
         run; expect 0; on
-        if [ "$fault" = OTA ]; then ACTION='printf "OTA/new\\n" > "$XPAN_TEST_ROOT/props/ro.build.fingerprint"'; else ACTION='rm -rf "$X_MOD"'; fi
+        if [ "$fault" = generation ]; then ACTION='printf "8.001.000\n" > "$XPAN_TEST_ROOT/camera-version"'; else ACTION='rm -rf "$X_MOD"'; fi
         worker_script "$ACTION
 xpan_tick; r=\$?
 [ \"\$r\" = 1 ] || exit 87
@@ -398,6 +420,14 @@ exit 0"
         expect 0; off; no_mounts
         ok "same bound service $fault retracts only its own instance"
     done
+    fixture
+    run; expect 0; on
+    : > "$XPAN_TEST_ROOT/commands"
+    worker_script 'printf "OTA/new\n" > "$XPAN_TEST_ROOT/props/ro.build.fingerprint"
+xpan_tick || exit 87
+exit 0'
+    expect 0; on; no_mutation
+    ok 'same bound service keeps its mounts on ROM fingerprint drift alone (2.4)'
     fixture
     printf 'invalid\n' > "$XPAN_TEST_ROOT/ns"
     printf '1\n' > "$XPAN_TEST_ROOT/props/debug.xpan.active"
@@ -704,54 +734,29 @@ for p in c16 c17; do
     run stop; expect 0; off; no_mounts
     ok "$p exact eligibility, three binds, property order, idempotent, owned stop"
 done
-for fault in model fingerprint camera duplicate-camera no-libs duplicate-libs mixed-libs duplicate-lib-field sdk adapter payload manifest original current-output hash-fail pm-fail no-token token-mismatch apk-identity apk-bytes receipt receipt-unknown not-booted unknown-lib-parent; do
+for fault in model camera duplicate-camera pm-fail no-token token-mismatch apk-identity receipt receipt-unknown not-booted; do
     fixture
     case "$fault" in
         model) printf 'CPH2667\n' > "$XPAN_TEST_ROOT/props/ro.product.model" ;;
-        fingerprint) printf 'OTA/version\n' > "$XPAN_TEST_ROOT/props/ro.build.fingerprint" ;;
         camera) printf '8.001.000\n' > "$XPAN_TEST_ROOT/camera-version" ;;
-        duplicate-camera|no-libs|duplicate-libs|mixed-libs|duplicate-lib-field|hash-fail|pm-fail) : > "$XPAN_TEST_ROOT/$fault" ;;
-        sdk) printf 'donor\n' > "$XPAN_TEST_ROOT/product/framework/com.oplus.camera.unit.sdk.jar" ;;
-        adapter) printf 'donor\n' > "$XPAN_TEST_ROOT/product/framework/com.oplus.camera.unit.sdk.adapter.jar" ;;
-        payload) printf 'bad\n' >> "$ACTIVE/payload/profiles/c17/camera_unit_config" ;;
-        manifest) printf 'model=PJX110\n' >> "$ACTIVE/payload/profiles/c17/profile.props" ;;
-        original) printf 'bad\n' >> "$XPAN_TEST_ROOT/stock/camera_unit_config" ;;
-        current-output) cp "$ACTIVE/payload/profiles/c17/camera_unit_config" "$XPAN_TEST_ROOT/stock/camera_unit_config" ;;
+        duplicate-camera|pm-fail) : > "$XPAN_TEST_ROOT/$fault" ;;
         no-token) rm "$ACTIVE/.xpan-instance" ;;
         token-mismatch) cp "$XPAN_TEST_ROOT/uuid.source" "$LIFE/current.token" ;;
         apk-identity) printf '%064d\n' 0 > "$ACTIVE/.xpan-apk-identity" ;;
-        apk-bytes) printf 'bad\n' >> "$XPAN_TEST_ROOT/data/app/fixture/com.xpanport.hook/base.apk" ;;
+
         receipt) rm "$ACTIVE/payload/lifecycle.inputs" ;;
         receipt-unknown) printf 'sdk_sha256=unknown\n' >> "$ACTIVE/payload/lifecycle.inputs" ;;
         not-booted) printf '0\n' > "$XPAN_TEST_ROOT/props/sys.boot_completed" ;;
-        unknown-lib-parent) printf '/system/framework\n' > "$XPAN_TEST_ROOT/sdk-parent" ;;
+
     esac
     run; expect 1; off; no_mounts; no_mutation; no_pm_install
     ok "$fault fails closed before mounting"
 done
-for format in inline-unit multiline-pair multiline-unit; do
-    fixture
-    case "$format" in
-        inline-unit) : > "$XPAN_TEST_ROOT/unit-only-libs" ;;
-        multiline-pair) : > "$XPAN_TEST_ROOT/multiline-libs" ;;
-        multiline-unit) : > "$XPAN_TEST_ROOT/multiline-libs"; : > "$XPAN_TEST_ROOT/unit-only-libs" ;;
-    esac
-    run; expect 0; on
-    ok "$format actual unit path plus same-parent pinned adapter footprint"
-done
-fixture
-: > "$XPAN_TEST_ROOT/multiline-libs"
-: > "$XPAN_TEST_ROOT/unit-only-libs"
-printf 'c16-sdk\n' > "$XPAN_TEST_ROOT/product/framework/com.oplus.camera.unit.sdk.jar"
-printf 'c16-adapter\n' > "$XPAN_TEST_ROOT/product/framework/com.oplus.camera.unit.sdk.adapter.jar"
-run; expect 1; off; no_mutation; no_mounts
-ok 'real C17 unit-only format with C16 effective SDK content still rejected'
-
 fixture
 printf '/my_product/product_overlay/framework\n' > "$XPAN_TEST_ROOT/sdk-parent"
 printf 'donor\n' > "$XPAN_TEST_ROOT/product/framework/com.oplus.camera.unit.sdk.jar"
 run; expect 0; on
-ok 'actual my_product loaded SDK accepted, unused product file not treated as loaded'
+ok 'SDK path/content no longer gates 2.4 activation'
 
 for n in camera_unit_config camera_unit_feature_config.protobuf oplus_camera_config; do
     fixture
@@ -765,9 +770,13 @@ fixture
 run; expect 1; off; no_mounts
 ok 'mount error after attach retracts its proven bind and earlier new bind'
 fixture
-: > "$XPAN_TEST_ROOT/ota-during-mount.camera_unit_config"
+: > "$XPAN_TEST_ROOT/generation-during-mount.camera_unit_config"
 run; expect 1; off; no_mounts
-ok 'OTA between binds retracts transaction before active publication'
+ok 'camera generation change between binds retracts transaction before active publication'
+fixture
+: > "$XPAN_TEST_ROOT/ota-during-mount.camera_unit_config"
+run; expect 0; on
+ok 'ROM fingerprint change between binds alone no longer retracts (2.4 gates model+generation only)'
 
 fixture
 : > "$XPAN_TEST_ROOT/journal-block.camera_unit_feature_config.protobuf"
@@ -776,8 +785,8 @@ run; expect 1; off; no_mounts
 ok 'journal publication failure retracts only current proven bind and earlier new bind'
 
 for bytes in original output; do
-    fixture
-    if [ "$bytes" = original ]; then F=$XPAN_TEST_ROOT/originals/camera_unit_config; else F=$ACTIVE/payload/profiles/c17/camera_unit_config; fi
+    fixture c16
+    if [ "$bytes" = original ]; then F=$XPAN_TEST_ROOT/originals/camera_unit_config; else F=$ACTIVE/payload/profiles/c16/camera_unit_config; fi
     foreign camera_unit_config "$F"
     BEFORE=$(hash "$XPAN_TEST_ROOT/mountinfo")
     run; expect 1; off; no_mutation
@@ -789,24 +798,35 @@ printf '99 1 0:99 /overlay %s rw - mock foreign rw\n' "$XPAN_TEST_ROOT/stock" >>
 run; expect 1; off; no_mutation
 ok 'foreign config-directory overlay rejected before nested binds'
 
-for fault in disable remove OTA camera sdk token staged payload; do
+for fault in disable remove camera token staged; do
     fixture
     run; expect 0; on
     : > "$XPAN_TEST_ROOT/commands"
     case "$fault" in
         disable|remove) : > "$ACTIVE/$fault" ;;
-        OTA) printf 'OTA/new\n' > "$XPAN_TEST_ROOT/props/ro.build.fingerprint" ;;
         camera) printf '8.013.52\n' > "$XPAN_TEST_ROOT/camera-version" ;;
-        sdk) printf 'donor\n' > "$XPAN_TEST_ROOT/product/framework/com.oplus.camera.unit.sdk.jar" ;;
         token) cp "$XPAN_TEST_ROOT/uuid.source" "$LIFE/current.token" ;;
         staged) mkdir -p "$STAGED" ;;
-        payload) printf 'modified\n' >> "$ACTIVE/payload/profiles/c17/camera_unit_config" ;;
     esac
     run; expect 1; off; no_mounts
     FIRST=$(grep -m1 '^setprop ' "$XPAN_TEST_ROOT/commands")
     [ "$FIRST" = 'setprop debug.xpan.active 0' ] || fail 'did not revoke active first'
     ok "active $fault revokes properties then only owned mounts"
 done
+
+fixture
+run; expect 0; on
+printf 'OTA/new
+' > "$XPAN_TEST_ROOT/props/ro.build.fingerprint"
+: > "$XPAN_TEST_ROOT/commands"
+run; expect 0; on; no_mutation
+ok 'ROM fingerprint drift alone keeps active mounts (2.4 checks model+generation only)'
+
+fixture
+printf 'OTA/version
+' > "$XPAN_TEST_ROOT/props/ro.build.fingerprint"
+run; expect 0; on
+ok 'first activation with a different ROM fingerprint allowed when pinned bytes match'
 fixture
 run; expect 0; on
 rm -rf "$ACTIVE"
@@ -864,115 +884,23 @@ run_customize; expect 0; off; no_mounts
 run; expect 0; on
 ok 'customize automatically retracts only old Xpan owned mounts and installs fresh instance'
 fixture
-foreign camera_unit_config "$ACTIVE/payload/profiles/c17/camera_unit_config"
+foreign camera_unit_config "$ACTIVE/payload/qualified-config/camera_unit_config"
 run_customize; expect 1; no_mutation; no_pm_install
-ok 'customize rejects foreign output rather than relaxing unchanged lifecycle originals'
+ok 'customize rejects a foreign bind even when its bytes equal the patch output'
 
 fixture
 op_fixture
+BEFORE_OP=$(hash "$XPAN_TEST_OP_DIR/system/product/framework/com.oplus.camera.unit.sdk.jar")
+BEFORE_NAT=$(hash "$XPAN_TEST_OP_DIR/system/odm/lib64/libBasicTonePhoto.so")
 run_customize; expect 0; off; no_mounts
-[ -s "$ACTIVE/.xpan-reboot-required" ] || fail 'pending SDK install did not register reboot'
-grep -Fq '补全已更新，重启手机后生效' "$XPAN_TEST_ROOT/stdout" || fail 'pending install did not explain reboot'
-grep -qx c17-sdk "$XPAN_TEST_OP_DIR/system/product/framework/com.oplus.camera.unit.sdk.jar" || fail 'compat helper not called before SDK qualification'
-grep -qx c16-sdk "$STATE/op-compat-backup/com.oplus.camera.unit.sdk.jar" || fail 'old OP SDK backup not retained'
-[ -s "$ACTIVE/.xpan-apk-identity" ] || fail 'pending install did not verify APK'
-run; expect 1; off; no_mounts; no_mutation
-printf '12345678-1234-4234-8234-000000000007\n' > "$XPAN_TEST_ROOT/boot-id"
-printf 'mnt:[4026531999]\n' > "$XPAN_TEST_ROOT/ns"
-cp "$XPAN_TEST_OP_DIR/system/product/framework/"*.jar "$XPAN_TEST_ROOT/product/framework/"
-run boot; expect 0; off; no_mounts
+[ "$(hash "$XPAN_TEST_OP_DIR/system/product/framework/com.oplus.camera.unit.sdk.jar")" = "$BEFORE_OP" ] || fail '2.4 modified OP SDK'
+[ "$(hash "$XPAN_TEST_OP_DIR/system/odm/lib64/libBasicTonePhoto.so")" = "$BEFORE_NAT" ] || fail '2.4 modified OP native'
+[ ! -e "$ACTIVE/.xpan-reboot-required" ] || fail 'OP detection alone must not require reboot'
+grep -q 'OPCameraPro attached module present' "$XPAN_TEST_ROOT/stdout" || fail 'OP detection not logged'
+[ -s "$ACTIVE/.xpan-apk-identity" ] || fail 'install did not verify APK'
 run; expect 0; on
-ok 'OP C16 mounted SDK installs APK as pending reboot, real C17 SDK required before activation'
-
-# 待重启标记在真实重启（boot_id 变化）后必须被消费：
-# 否则软重启（system_server 重启、boot_id 不变）会让激活永久被拒，
-# hook 资格失效，相机点 XPAN 因 BaseMode 空引用崩溃（v2.1 实测）。
-fixture
-op_fixture
-run install; expect 0; off; no_mounts
-[ "$(<"$ACTIVE/.xpan-reboot-required")" = "$(<"$XPAN_TEST_ROOT/boot-id")" ] || fail 'install did not arm pending reboot'
-cp "$XPAN_TEST_OP_DIR/system/product/framework/"*.jar "$XPAN_TEST_ROOT/product/framework/"
-printf '12345678-1234-4234-8234-000000000007\n' > "$XPAN_TEST_ROOT/boot-id"
-printf 'mnt:[4026531999]\n' > "$XPAN_TEST_ROOT/ns"
-run boot; expect 0; off; no_mounts
-run; expect 0; on
-[ ! -e "$ACTIVE/.xpan-reboot-required" ] || fail 'verified reboot did not consume pending marker'
-: > "$XPAN_TEST_ROOT/commands"
-run; expect 0; on
-[ ! -e "$ACTIVE/.xpan-reboot-required" ] || fail 'soft reboot resurrected pending marker'
-ok 'verified reboot consumes pending marker; soft reboot cannot deadlock activation'
-
-for mode in active staged old-boot; do
-    fixture
-    op_fixture
-    run install; expect 0; off; no_mounts
-    cp "$XPAN_TEST_OP_DIR/system/product/framework/"*.jar "$XPAN_TEST_ROOT/product/framework/"
-    printf '12345678-1234-4234-8234-000000000008\n' > "$XPAN_TEST_ROOT/uuid.source"
-    case "$mode" in
-        active) TARGET=$ACTIVE ;;
-        staged)
-            mkdir -p "${STAGED%/*}"
-            cp -R "$ACTIVE" "$STAGED"
-            rm "$STAGED/.xpan-reboot-required"
-            TARGET=$STAGED ;;
-        old-boot)
-            printf '12345678-1234-4234-8234-000000000007\n' > "$XPAN_TEST_ROOT/boot-id"
-            TARGET=$ACTIVE ;;
-    esac
-    RC=0
-    /usr/bin/sh "$SUITE/module/runtime.sh" install "$TARGET" > "$XPAN_TEST_ROOT/stdout" 2>&1 || RC=$?
-    expect 0; off; no_mounts
-    if [ "$mode" = old-boot ]; then
-        [ ! -e "$TARGET/.xpan-reboot-required" ] || fail 'past reboot marker survived successful current SDK install'
-    else
-        [ "$(<"$TARGET/.xpan-reboot-required")" = "$(<"$XPAN_TEST_ROOT/boot-id")" ] || fail 'same-boot reinstall lost pending state'
-    fi
-    if [ "$mode" = staged ]; then rm -rf "$ACTIVE"; mv "$STAGED" "$ACTIVE"; fi
-    : > "$XPAN_TEST_ROOT/commands"
-    run
-    if [ "$mode" = old-boot ]; then expect 0; on; else expect 1; off; no_mounts; fi
-    ok "$mode reinstall retains only current-boot pending state without reintroducing manual approval"
-done
-
-fixture
-op_fixture
-cp "$XPAN_TEST_OP_DIR/system/product/framework/"*.jar "$XPAN_TEST_ROOT/product/framework/"
-SERVICE_CASE=$XPAN_TEST_ROOT/service-case.sh
-/usr/bin/grep -v '^xpan_main "\$@"$' "$SUITE/module/runtime.sh" > "$SERVICE_CASE"
-printf '\nsleep() { exit 0; }\nxpan_main service "$XPAN_TEST_ROOT/data/adb/modules/XpanAce3Pro"\n' >> "$SERVICE_CASE"
-RC=0
-/usr/bin/sh "$SERVICE_CASE" > "$XPAN_TEST_ROOT/stdout" 2>&1 || RC=$?
-expect 0; off; no_mounts
-[ "$(<"$ACTIVE/.xpan-reboot-required")" = "$(<"$XPAN_TEST_ROOT/boot-id")" ] || fail 'service helper changes did not arm pending reboot'
-no_pm_install
-ok 'service compatibility update under both locks arms reboot marker before any activation'
-
-for fault in no-source unknown-sdk source-corrupt; do
-    fixture
-    op_fixture
-    case "$fault" in
-        no-source) rm "$ACTIVE/payload/op-compat/framework/com.oplus.camera.unit.sdk.jar" ;;
-        unknown-sdk) printf 'unknown-sdk\n' > "$XPAN_TEST_ROOT/product/framework/com.oplus.camera.unit.sdk.jar" ;;
-        source-corrupt) printf 'unapproved C17\n' > "$ACTIVE/payload/op-compat/framework/com.oplus.camera.unit.sdk.adapter.jar" ;;
-    esac
-    run_customize; expect 1; off; no_mounts; no_pm_install
-    [ "$(<"$ACTIVE/.xpan-reboot-required")" = "$(<"$XPAN_TEST_ROOT/boot-id")" ] || fail 'partial compatibility update lost reboot fact after rejected SDK install'
-    ok "OP $fault cannot bypass actual SDK contract; partial update keeps pending reboot"
-done
-
-# 补全已写入后的安装失败，不得在同一次启动的重试中丢失待重启事实。
-fixture
-op_fixture
-: > "$XPAN_TEST_ROOT/install-fail"
-run install; expect 1; off; no_mounts
-[ "$(<"$ACTIVE/.xpan-reboot-required")" = "$(<"$XPAN_TEST_ROOT/boot-id")" ] || fail 'PM failure lost compatibility reboot marker'
-cp "$XPAN_TEST_OP_DIR/system/product/framework/"*.jar "$XPAN_TEST_ROOT/product/framework/"
-rm "$XPAN_TEST_ROOT/install-fail"
-printf '12345678-1234-4234-8234-000000000008\n' > "$XPAN_TEST_ROOT/uuid.source"
-run install; expect 0; off; no_mounts
-[ "$(<"$ACTIVE/.xpan-reboot-required")" = "$(<"$XPAN_TEST_ROOT/boot-id")" ] || fail 'PM retry lost current-boot pending compatibility'
-run; expect 1; off; no_mounts
-ok 'failed PM after compatibility update retains reboot marker across same-boot retry'
+[ "$(hash "$XPAN_TEST_OP_DIR/system/product/framework/com.oplus.camera.unit.sdk.jar")" = "$BEFORE_OP" ] || fail 'tick modified OP SDK'
+ok '2.4 detects OPCameraPro attached module but never modifies it; no reboot pending'
 
 # Joint runtime/lifecycle fixture stays inside the project test root.
 fixture

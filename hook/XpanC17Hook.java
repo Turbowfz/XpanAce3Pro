@@ -29,7 +29,8 @@ import de.robv.android.xposed.XposedBridge;
  * 尺寸只是模块请求档（8192x3024），不代表已验证本机 HAL 支持；XDR/配置/水印 I/O 归父入口。
  */
 public final class XpanC17Hook {
-    public static final String CAMERA_VERSION = "7.013.51";
+    public static final String CAMERA_VERSION = "7.x";
+    public static boolean accepts(String version) { return version != null && version.matches("7\\.[0-9].*"); }
     private static final String TAG = "XpanPort C17: ";
     private static final String XPAN = "xpan";
     private static final String FEATURE = "com.oplus.camera.feature.xpan";
@@ -107,9 +108,9 @@ public final class XpanC17Hook {
 
     /** 所有耦合成员先验证，再注册；注册全成前 hook 空转，失败反向卸钩，无半套注入。 */
     public static synchronized InstallResult install(ClassLoader loader, String version, Callbacks cb, Gate gate) {
-        if (!CAMERA_VERSION.equals(version) || loader == null || cb == null || gate == null) {
+        if (!accepts(version) || loader == null || cb == null || gate == null) {
             return new InstallResult(false, version, 0, 0,
-                    "refused: exact camera 7.013.51, attached app loader, callbacks and gate required", null);
+                    "refused: camera 7.x, attached app loader, callbacks and gate required", null);
         }
         InstallResult prior = INSTALLS.get(loader);
         if (prior != null) return prior;
@@ -628,7 +629,19 @@ public final class XpanC17Hook {
         Constructor<?> wrapperConstructor;
         Field running, runningMode, modeName, captureMode, containerState, viewContainer, zoomConfigure, zoomMode;
 
+        // 7.x 混淆名会随相机小版本变化。优先使用非混淆锚点类；混淆名做候选，
+        // 全部绑定仍按精确描述符验证，失败即不安装（fail-closed）。
+        private static Class<?> pick(String... candidates) throws ClassNotFoundException {
+            ClassNotFoundException last = null;
+            for (String name : candidates) {
+                try { return Class.forName(name, false, activeLoader); }
+                catch (ClassNotFoundException e) { last = e; }
+            }
+            throw last != null ? last : new ClassNotFoundException("no candidate class");
+        }
+        private static ClassLoader activeLoader;
         void resolve(ClassLoader loader) throws Exception {
+            activeLoader = loader;
             Class<?> producer = cls(loader, SDK + "producer.mode.BaseMode");
             xpanMode = cls(loader, SDK + "producer.mode.XpanMode");
             if (!producer.isAssignableFrom(xpanMode)) throw new IllegalStateException("XpanMode is not producer BaseMode");
@@ -650,43 +663,82 @@ public final class XpanC17Hook {
             surfaceType = method(wrapper, "getSurfaceType", int.class, false);
             wrapperConstructor = constructor(wrapper, String.class, String.class, Size.class, Size.class, int.class, int.class);
             Class<?> tag = cls(loader, SDK + "common.util.CameraRequestTag");
-            captureMode = field(tag, "mCaptureMode", String.class);
+            // 7.x tag 字段重排：旧 mCaptureMode 在新版不存在；实测 CaptureProcessor
+            // 把 BaseMode.j0(模式名) 写入 tag.B(String)，C(I) 为相机 id。旧版字段按原样。
+            Field captureField = null;
+            try { captureField = tag.getDeclaredField("mCaptureMode"); } catch (NoSuchFieldException ignored) { }
+            if (captureField != null && captureField.getType() == String.class) {
+                captureMode = captureField;
+            } else {
+                captureMode = field(tag, "B", String.class);
+            }
             takePicture = method(cls(loader, SDK + "producer.device.Camera2Impl"), "takePicture", void.class,
                     false, tag, cls(loader, SDK + "metadata.parameter.Parameter"), Handler.class, boolean.class, boolean.class);
             Class<?> ui = cls(loader, APP + "protocal.ui.a");
             Class<?> appMode = cls(loader, APP + "module.BaseMode");
-            generate = method(cls(loader, "eb.i1"), "f", void.class, false, Activity.class, String.class,
-                    int.class, int.class, cls(loader, APP + "filter.IEffectProcessor"), appMode, cls(loader, "gp.a"));
-            factory = method(cls(loader, "eb.f0"), "c", cls(loader, APP + "mg"), true,
+            // FeatureManager: old eb.i1 -> new ab.z0; FeatureFactory: old eb.f0 -> new ab.c0.
+            Class<?> featureManager = pick("ab.z0", "eb.i1");
+            Class<?> featureFactory = pick("ab.c0", "eb.f0");
+            // 新 FeatureManager.f 末参为 bp.b（旧 gp.a 是 marker 接口），按方法签名验证即可。
+            Class<?> featureMarker = Class.forName("bp.b", false, loader);
+            generate = method(featureManager, "f", void.class, false, Activity.class, String.class,
+                    int.class, int.class, cls(loader, APP + "filter.IEffectProcessor"), appMode, featureMarker);
+            // 7.x presenter 接口 mg 改名 bh（IFeaturePortal）。
+            Class<?> presenterIface;
+            try { presenterIface = Class.forName(APP + "bh", false, loader); }
+            catch (ClassNotFoundException e) { presenterIface = Class.forName(APP + "mg", false, loader); }
+            factory = method(featureFactory, "c", presenterIface, true,
                     int.class, Activity.class, ui, String.class, String.class);
             featureList = method(cls(loader, SDK + "config.FeatureConfigureAdapter"), "getFeatureInfoList", Set.class, false, int.class);
-            presenter = cls(loader, "bl.d");
-            constructor(presenter, int.class, Activity.class, ui, String.class);
-            if (!factory.getReturnType().isAssignableFrom(presenter)) throw new IllegalStateException("bl.d does not implement camera.mg");
-            Class<?> view = cls(loader, "dl.w");
-            viewCreate = method(view, "h", void.class, false, Activity.class, ui, cls(loader, "dl.j$f"), cls(loader, "bl.d$b"));
-            container = cls(loader, "uq.l");
-            method(ui, "gf", container, false);
-            containerState = field(container, "C0", int.class);
-            setContainerState = method(container, "uh", void.class, false, int.class);
-            viewContainer = field(view, "T", cls(loader, "io.a"));
-            if (!viewContainer.getType().isAssignableFrom(container)) throw new IllegalStateException("uq.l is not io.a");
-            Class<?> manager = cls(loader, "cm.q3"), runningClass = cls(loader, "cm.i5");
-            switchMode = method(manager, "o0", boolean.class, false, String.class, boolean.class, boolean.class);
-            commitRefresh = method(manager, "X", void.class, false);
+            // XPanPresenter: old bl.d -> new wk.e. Its super is mvp.t; constructor order changed.
+            presenter = pick("wk.e", "bl.d");
+            if ("wk.e".equals(presenter.getName())) {
+                constructor(presenter, Activity.class, String.class, int.class, ui);
+            } else {
+                constructor(presenter, int.class, Activity.class, ui, String.class);
+            }
+            if (!factory.getReturnType().isAssignableFrom(presenter)) throw new IllegalStateException("presenter does not implement camera.bh/mg");
+            // XPanViewManagerV3: old dl.w -> new yk.r; base XPanViewManager: old dl.j -> new yk.g; provider dl.j$f -> yk.g$f.
+            Class<?> baseView = pick("yk.g", "dl.j");
+            Class<?> view = pick("yk.r", "dl.w");
+            Class<?> provider = Class.forName(baseView.getName() + "$f", false, loader);
+            Class<?> exposure = Class.forName(presenter.getName() + "$b", false, loader);
+            viewCreate = method(view, "h", void.class, false, Activity.class, ui, provider, exposure);
+            // XpanUIContainer: old uq.l -> new oq.m; UI container interface old io.a -> new do.a.
+            container = pick("oq.m", "uq.l");
+            Class<?> uiContainerIface = Class.forName("do.a", false, loader);
+            boolean newUi = "oq.m".equals(container.getName());
+            method(ui, newUi ? "nf" : "gf", container, false);
+            containerState = field(container, newUi ? "R" : "C0", int.class);
+            setContainerState = method(container, newUi ? "Fh" : "uh", void.class, false, int.class);
+            viewContainer = field(view, "T", uiContainerIface);
+            if (!viewContainer.getType().isAssignableFrom(container)) throw new IllegalStateException("container is not do.a/io.a");
+            // ModeManager: old cm.q3 -> new xl.u4; RunningMode: old cm.i5 -> new xl.b6.
+            Class<?> manager = pick("xl.u4", "cm.q3");
+            Class<?> runningClass = pick("xl.b6", "cm.i5");
+            boolean newManager = "xl.u4".equals(manager.getName());
+            switchMode = method(manager, newManager ? "m0" : "o0", boolean.class, false, String.class, boolean.class, boolean.class);
+            commitRefresh = method(manager, newManager ? "U" : "X", void.class, false);
             running = field(manager, "a", runningClass);
             runningMode = field(runningClass, "a", appMode);
-            modeName = field(appMode, "U0", String.class);
+            modeName = field(appMode, newManager ? "j0" : "U0", String.class);
             Class<?> zoom = cls(loader, APP + "feature.zoom.view.ZoomSeekBar");
-            Class<?>[] init = {float.class, cls(loader, "fl.h"), float.class, float.class,
+            Class<?> zoomValue;
+            try { zoomValue = cls(loader, "al.f"); } catch (ClassNotFoundException e) { zoomValue = cls(loader, "fl.h"); }
+            Class<?>[] init = {float.class, zoomValue, float.class, float.class,
                     ArrayList.class, ArrayList.class, ArrayList.class, int.class,
                     boolean.class, boolean.class, boolean.class, boolean.class, boolean.class, boolean.class,
                     ArrayList.class, boolean.class, boolean.class, float.class, ArrayList.class, String.class};
-            zoomInit = method(zoom, "Hc", void.class, false, init);
+            String zoomInitName;
+            try { method(zoom, "Xc", void.class, false, init); zoomInitName = "Xc"; }
+            catch (NoSuchMethodException e) { method(zoom, "Hc", void.class, false, init); zoomInitName = "Hc"; }
+            zoomInit = method(zoom, zoomInitName, void.class, false, init);
             Class<?> zoomSub = cls(loader, APP + "feature.zoom.view.f");
             if (!zoom.isAssignableFrom(zoomSub)) throw new IllegalStateException("zoom f is not ZoomSeekBar");
-            zoomSubclassInit = method(zoomSub, "Hc", void.class, false, init);
-            Class<?> model = cls(loader, "fl.g"), configure = cls(loader, "ab.c");
+            zoomSubclassInit = method(zoomSub, zoomInitName, void.class, false, init);
+            // ZoomModel: old fl.g -> new al.e; configure: old ab.c -> new wa.c.
+            Class<?> model = pick("al.e", "fl.g");
+            Class<?> configure = pick("wa.c", "ab.c");
             zoomConfigure = field(model, "j", configure);
             zoomMode = field(configure, "W0", String.class);
             method(configure, "d0", void.class, false, String.class);

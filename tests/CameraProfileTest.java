@@ -10,6 +10,7 @@ public final class CameraProfileTest {
         check("C16-fixture".equals(c16.buildFingerprint), "C16 fingerprint preserved");
         CameraProfile c17 = CameraProfile.select("PJX110", "7.013.51", "C17-fixture");
         check(c17.generation == CameraProfile.Generation.C17, "C17 exact version");
+        check("7.013.51".equals(c17.cameraVersion), "C17 real versionName preserved for component gates");
         check("C17-fixture".equals(c17.buildFingerprint), "C17 fingerprint preserved");
         // 2.2：同代际（6.x/7.x）内的小版本一律按代际接受，跨代际/无法识别才拒绝。
         for (String version : new String[]{"7.012.64", "7.013.40", "7.013.52", "7.014.20", "7.999.1"}) {

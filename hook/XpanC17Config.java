@@ -14,7 +14,8 @@ import de.robv.android.xposed.XposedBridge;
  * No whole-config replacement, cache writes, static Key reads or filter changes.
  */
 public final class XpanC17Config {
-    public static final String CAMERA_VERSION = "7.013.51";
+    public static final String CAMERA_VERSION = "7.x";
+    public static boolean accepts(String version) { return version != null && version.matches("7\\.[0-9].*"); }
     public interface Gate { boolean enabled(); }
 
     private static final String PICTURE = "com.oplus.xpan.main.picturesize";
@@ -43,7 +44,7 @@ public final class XpanC17Config {
      * The caller's live Gate also requires the matching C17 core to be ready.
      */
     public static synchronized InstallResult install(ClassLoader loader, String version, Gate gate) {
-        if (loader == null || gate == null || !CAMERA_VERSION.equals(version)) {
+        if (loader == null || gate == null || !accepts(version)) {
             return new InstallResult(false, 0, 0, "refused: exact C17 version, loader and live Gate required", null);
         }
         InstallResult prior = INSTALLS.get(loader);

@@ -100,7 +100,7 @@ class SourceContractTests(unittest.TestCase):
         for key in ("com.oplus.xpan.main.picturesize", "com.oplus.xpan.crop.region.main.portrait",
                     "com.oplus.xpan.crop.region.main.landscape"):
             self.assertIn(key, config)
-        self.assertIn('CAMERA_VERSION = "7.013.51"', config)
+        self.assertIn('CAMERA_VERSION = "7.x"', config)
         self.assertIn('new Size(4096, 1512)', config)
         self.assertIn("PORTRAIT_VALUE.clone()", config)
         self.assertIn("LANDSCAPE_VALUE.clone()", config)
@@ -114,7 +114,7 @@ class SourceContractTests(unittest.TestCase):
         self.assertLess(source.index("sC17CoreReady = result.installed"), source.index("XpanApsCaptureTrace.install("))
         self.assertIn('if ("1".equals(prop("debug.xpan.apstrace")))', source)
         self.assertIn('moduleEnabled() && "1".equals(prop("debug.xpan.apstrace"))', source)
-        self.assertIn('!"7.013.51".equals(version)', trace)
+        self.assertIn('version.matches(', trace)
         self.assertIn('"onHeicReceived", result', trace)
         for forbidden in ("setResult(", "setThrowable(", "FileOutputStream", "System.load",
                           "getHwBuffer", "setLong(", "bytes.set("):
@@ -124,8 +124,8 @@ class SourceContractTests(unittest.TestCase):
 
     def test_development_module_description_does_not_claim_eight_x_complete(self):
         module = (ROOT / "module/module.prop").read_text(encoding="utf-8")
-        self.assertIn("version=v2.2\n", module)
-        self.assertIn("versionCode=22\n", module)
+        self.assertIn("version=v2.4\n", module)
+        self.assertIn("versionCode=24\n", module)
         self.assertIn("XDR 8x 和相框增益仍待修复", module)
         changelog = (ROOT / "changelog.md").read_text(encoding="utf-8")
         self.assertIn("C16 实机未生效", changelog)
@@ -135,7 +135,7 @@ class SourceContractTests(unittest.TestCase):
         customize = (ROOT / "module/customize.sh").read_text(encoding="utf-8")
         for marker in ("$STEP/5", "检查模块文件", "检查本机机型与相机版本",
                        "校验本机配置与 SDK，并安装配套 Hook APK", "核对安装结果", "完成",
-                       'MODEL" = PJX110', "6.[0-9]*) CAMERA_GEN=C16", "7.[0-9]*) CAMERA_GEN=C17",
+                       'MODEL" = PJX110', "6.*) CAMERA_GEN=C16", "7.*) CAMERA_GEN=C17",
                        'sh "$MODPATH/runtime.sh" install "$MODPATH"'):
             self.assertIn(marker, customize)
         for forbidden in ("sleep ", "pm uninstall", "lspctl", "setenforce"):
@@ -147,24 +147,22 @@ class SourceContractTests(unittest.TestCase):
         self.assertIn("xpan_abort() {", customize)
         self.assertTrue(customize.startswith("#!/system/bin/sh\n"))
         self.assertIn("SKIPMOUNT=true", customize)
-
-    def test_opcamera_attached_module_completion_is_bounded_and_reversible(self):
+        # KernelSU 解包不保留 ZIP 可执行位（实测 0644）：安装与运行前必须自己恢复 +x。
+        self.assertIn('chmod 0755 "$MODPATH/payload/xpan-patch"', customize)
         runtime = (ROOT / "module/runtime.sh").read_text(encoding="utf-8")
-        self.assertIn("xpan_op_compat() {", runtime)
-        self.assertEqual(runtime.count("xpan_op_compat || true"), 2)
-        body = runtime.split("xpan_op_compat() {", 1)[1].split("\nxpan_install() {", 1)[0]
-        self.assertIn("ro.build.version.release", body)
-        self.assertIn("17|17.*", body)
-        self.assertIn("/MANIFEST", body)
-        self.assertIn("op-compat-backup", body)
-        self.assertIn("reboot makes it effective", body)
-        for forbidden in ("umount", "pm uninstall", "rm -rf", "OPCameraPro/disable"):
+        self.assertIn('chmod 0755 "$X_T"', runtime)
+
+    def test_opcamera_compat_is_detection_only_in_2_4(self):
+        source = (ROOT / "module/runtime.sh").read_text(encoding="utf-8")
+        body = source[source.index("xpan_op_compat() {"):source.index("\nxpan_install() {")]
+        self.assertIn("/data/adb/modules/OPCameraPro", body)
+        self.assertIn("no OPCameraPro attached module", body)
+        self.assertIn("changed=0", body)
+        for forbidden in ("xpan_op_put", "xpan_op_backup", "xpan_op_hide_c16_filters", "mv -f", "cat \"$1\" >"):
             self.assertNotIn(forbidden, body)
-        package = (ROOT / "tools/package_module.py").read_text(encoding="utf-8")
-        self.assertIn('"payload/op-compat/framework/com.oplus.camera.unit.sdk.jar"', package)
-        self.assertIn('"payload/op-compat/framework/com.oplus.camera.unit.sdk.adapter.jar"', package)
-        self.assertIn("Bundled C17 completion is not the approved stock original", package)
-        self.assertIn('*OP_COMPAT', package)
+        # 2.4 no longer bundles proprietary OP completion payload.
+        self.assertFalse((ROOT / "payload/op-compat/framework").exists())
+        self.assertFalse((ROOT / "payload/op-compat/native").exists())
 
     def test_v21_install_refreshes_old_state_and_precedes_sdk_qualification(self):
         runtime = (ROOT / "module/runtime.sh").read_text(encoding="utf-8")

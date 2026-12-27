@@ -1038,7 +1038,13 @@ public class XpanHook implements IXposedHookLoadPackage {
         if (sProfile.generation == CameraProfile.Generation.C16) {
             factoryName = "f"; repoName = "i7.a"; storageName = "i7.b";
         } else if (sProfile.generation == CameraProfile.Generation.C17) {
-            factoryName = "b0"; repoName = "wa.a"; storageName = "wa.b";
+            // 7.x 新名：androidx.preference.e.g(Class,String) 等价旧 b0；
+            // DataRepo sa.a / IDataBuffer sa.b；SP/MMKV 实现为 sa.f/sa.d。
+            if (sClsLoader.getResource("sa/a.class") != null) {
+                factoryName = "g"; repoName = "sa.a"; storageName = "sa.b";
+            } else {
+                factoryName = "b0"; repoName = "wa.a"; storageName = "wa.b";
+            }
         } else throw new IllegalStateException("unknown watermark reset ABI");
         Class<?> dk = Class.forName("com.oplus.camera.data.DataKey", false, sClsLoader);
         Class<?> fac = Class.forName("androidx.preference.e", false, sClsLoader);
@@ -1077,8 +1083,13 @@ public class XpanHook implements IXposedHookLoadPackage {
                 throw new IllegalStateException("unknown watermark key namespace/reset path");
             stores[i] = route.invoke(repo, u);
             // Only the traced global SP/MMKV implementations, not a guessed memory/per-camera key.
-            String expected = storageName.substring(0, storageName.lastIndexOf('.') + 1)
-                    + ("sp".equals(u.getScheme()) ? "h" : "d");
+            String expected;
+            if ("sa.b".equals(storageName)) {
+                expected = "sa." + ("sp".equals(u.getScheme()) ? "f" : "d");
+            } else {
+                expected = storageName.substring(0, storageName.lastIndexOf('.') + 1)
+                        + ("sp".equals(u.getScheme()) ? "h" : "d");
+            }
             if (stores[i] == null || !expected.equals(stores[i].getClass().getName()))
                 throw new IllegalStateException("unknown watermark backing store");
         }

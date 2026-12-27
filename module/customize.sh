@@ -16,7 +16,7 @@ xpan_abort() {
     exit 1
 }
 
-say "XpanAce3Pro v2.2 安装程序"
+say "XpanAce3Pro v2.4 安装程序"
 say "一加 Ace 3 Pro 哈苏 X-Pan 模块"
 
 step "检查模块文件"
@@ -35,6 +35,10 @@ for XPAN_SCRIPT in runtime.sh post-fs-data.sh service.sh lifecycle.sh uninstall.
 done
 chmod 0755 "$MODPATH/runtime.sh" "$MODPATH/post-fs-data.sh" "$MODPATH/service.sh" \
     "$MODPATH/lifecycle.sh" "$MODPATH/uninstall.sh" || xpan_abort "无法设置脚本权限"
+# KernelSU 解包不会保留 ZIP 里的可执行位：补丁工具必须在这里恢复 +x，否则 runtime 会拒绝。
+if [ -f "$MODPATH/payload/xpan-patch" ] && [ ! -L "$MODPATH/payload/xpan-patch" ]; then
+    chmod 0755 "$MODPATH/payload/xpan-patch" || xpan_abort "无法设置补丁工具权限"
+fi
 say "  文件完整"
 
 step "检查本机机型与相机版本"
@@ -43,10 +47,9 @@ MODEL=$(getprop ro.product.model 2>/dev/null) || MODEL=
 CAMERA_VER=$(dumpsys package com.oplus.camera 2>/dev/null |
     sed -n 's/^[[:space:]]*versionName=\([0-9][0-9.]*\).*/\1/p' | head -n 1)
 case "$CAMERA_VER" in
-    # 按大版本判定代际：6.x 走 C16 路线、7.x 走 C17 路线。真正的兼容性由
-    # 三份配置与 unit SDK 的精确哈希决定，版本号只用于选代际，不再逐位相同。
-    6.[0-9]*) CAMERA_GEN=C16 ;;
-    7.[0-9]*) CAMERA_GEN=C17 ;;
+    # 仅检测必要条件：机型 PJX110 + 相机大版本 6.x/7.x；不校验 ROM 指纹或文件哈希。
+    6.*) CAMERA_GEN=C16 ;;
+    7.*) CAMERA_GEN=C17 ;;
     *) xpan_abort "相机版本不受支持（当前：${CAMERA_VER:-未读到}）；仅支持 6.x / 7.x" ;;
 esac
 say "  机型 PJX110，相机 $CAMERA_VER（$CAMERA_GEN 路线）"
@@ -91,7 +94,7 @@ rm -f "$INSTALL_OUT"
 if [ -s "$MODPATH/.xpan-reboot-required" ]; then
     say "  补全已更新，重启手机后生效"
 else
-    say "  配置与 SDK 校验通过，配套 APK 已安装"
+    say "  配置与 SDK 存在，配套 APK 已安装"
 fi
 
 step "核对安装结果"
@@ -109,6 +112,5 @@ else
     say "  2. 重启相机（不是重启手机）"
 fi
 say ""
-say "提示：若检测到 OPCameraPro 附件模块，本模块会自动换用兼容 C17 的补全文件，"
-say "      让本机 C17 滤镜库与同名素材优先，保留 OP 增量；需重启手机后生效。"
-say "      被替换文件会自动备份，卸载本模块会清理本模块的 Hook APK。"
+say "提示：本模块不改动 OPCameraPro。C17 的 XPAN 配置在安装和开机时基于当前原厂配置生成，"
+say "      调色盘、滤镜等原厂功能保持不变；卸载本模块会清理本模块的 Hook APK。"

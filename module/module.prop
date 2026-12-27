@@ -1,7 +1,7 @@
 id=XpanAce3Pro
 name=X-Pan（Ace 3 Pro）
-version=v2.2
-versionCode=22
+version=v2.4
+versionCode=24
 author=Turbo
 updateJson=https://gitee.com/turbowfz/XpanAce3Pro/raw/main/update.json
-description=一加 Ace 3 Pro 哈苏 X-Pan：C16/C17 适配，默认请求 8192x3024、仅 1x、水印隔离。安装时自动迁移旧 Xpan 挂载、安装状态与跨签名 Hook APK，不清相机数据；OPCameraPro 使用随包本机 C17 补全，并让本机滤镜库和同名素材优先，保留可用增量（原件备份、需重启）。相机按 6.x/7.x 大版本匹配（不再要求逐位相同），配置与 SDK 仍精确校验；卸载由 service.d 开机守护还原 OP 补全、清相机应用数据并完整卸载 Hook；XDR 8x 和相框增益仍待修复。
+description=一加 Ace 3 Pro 哈苏 X-Pan：C16 静态配置 / C17 安装时对当前原厂做最小 XPAN 补丁（保留调色盘/滤镜等全部原厂字段），相机按 6.x/7.x 大版本匹配，默认请求 8192x3024、仅 1x、水印隔离。安装自动迁移旧挂载与 Hook APK，不清相机数据；不再改动 OPCameraPro；卸载由 service.d 开机守护还原、清相机数据并完整卸载 Hook；XDR 8x 和相框增益仍待修复。

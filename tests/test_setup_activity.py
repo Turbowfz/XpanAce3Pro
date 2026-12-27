@@ -71,8 +71,8 @@ class SetupActivitySourceTests(unittest.TestCase):
     def test_manifest_launches_only_the_guide_and_retains_module_identity(self):
         manifest = ET.parse(ROOT / "hook/AndroidManifest.xml").getroot()
         self.assertEqual(manifest.get("package"), "com.xpanport.hook")
-        self.assertEqual(manifest.get(NS + "versionCode"), "21")
-        self.assertEqual(manifest.get(NS + "versionName"), "2.1")
+        self.assertEqual(manifest.get(NS + "versionCode"), "24")
+        self.assertEqual(manifest.get(NS + "versionName"), "2.4")
         self.assertEqual(manifest.find("uses-sdk").get(NS + "minSdkVersion"), "24")
         app = manifest.find("application")
         self.assertEqual(app.get(NS + "label"), "XPanForAce3Pro")
@@ -343,8 +343,8 @@ public final class SetupActivityHarness {
     check(app.packageManager.calls == 1 && app.packageManager.lastFlags == 0
         && "com.oplus.camera".equals(app.packageManager.lastPackage), "Wrong package query");
     unverified(app);
-    for (String text : new String[]{"PJX110", "未知", "7.x", "v2.1", "模块", "APK", "配套",
-        "LSPosed", "com.oplus.camera", "XPAN", "C16", "C17", "6.020.876", "7.013.51",
+    for (String text : new String[]{"PJX110", "未知", "7.x", "v2.4", "模块", "APK", "配套",
+        "LSPosed", "com.oplus.camera", "XPAN", "C16", "C17", "6.x", "7.x", "大版本",
         "ROM", "配置", "SDK", "adapter", "校验", "8192×3024", "1×", "8×", "目标", "指南", "实机"})
       contains(visible(app), text);
 
@@ -386,6 +386,8 @@ public final class SetupActivityHarness {
     app.packageManager.info.versionName = "6.020.876"; app.onResume();
     contains(visible(app), "C16 型号/版本号初步匹配"); unverified(app);
     app.packageManager.info.versionName = "7.013.510"; app.onResume();
+    contains(visible(app), "C17 型号/版本号初步匹配"); unverified(app);
+    app.packageManager.info.versionName = "8.013.51"; app.onResume();
     contains(visible(app), "未匹配预设型号/相机版本"); unverified(app);
     for (RuntimeException failure : new RuntimeException[]{new SecurityException("visibility"),
         new IllegalStateException("unavailable")}) {
@@ -406,10 +408,11 @@ public final class SetupActivityHarness {
 
     for (String model : new String[]{null, "", " ", "PJX110", "PLK110", "pjx110", "PJX110 "})
       for (String version : new String[]{null, "", " ", "6.020.876", "7.013.51", "7.013.510",
-          "7.999.1", "7.013.51 ", "6.020.876-mod"}) {
+          "7.999.1", "7.013.51 ", "6.020.876-mod", "8.013.51", "7.x", "70.1", "7."}) {
         String summary = XpanSetupActivity.deviceSummary(model, version);
-        boolean exact = "PJX110".equals(model) && ("6.020.876".equals(version) || "7.013.51".equals(version));
-        check(summary.contains("型号/版本号初步匹配") == exact, "Loose compatibility match");
+        // 2.4：只按相机大版本判定代际（6.x=C16、7.x=C17），不再要求逐位版本号。
+        boolean generation = "PJX110".equals(model) && version != null && version.matches("[67]\\.[0-9].*");
+        check(summary.contains("型号/版本号初步匹配") == generation, "Loose compatibility match");
         contains(summary, "不验证模块、作用域、注入或硬件 XDR");
       }
     System.out.println("PASS setup activity " + checks + " checks; fake runtime only; no activation/device proof");

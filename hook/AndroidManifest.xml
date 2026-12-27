@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.xpanport.hook"
-    android:versionCode="22"
-    android:versionName="2.2">
+    android:versionCode="24"
+    android:versionName="2.4">
 
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="35" />
     <queries>
@@ -15,7 +15,7 @@
 
         <meta-data android:name="xposedmodule" android:value="true" />
         <meta-data android:name="xposeddescription"
-            android:value="Ace 3 Pro X-Pan：C16/C17 精确版本与模块配置配套；8192×3024、仅1×、XDR上限至少8×（开发中，实机待验收）" />
+            android:value="Ace 3 Pro X-Pan：C16/C17 按大版本适配；8192×3024、仅1×、XDR上限至少8×（实机待验收）" />
         <meta-data android:name="xposedminversion" android:value="93" />
         <meta-data android:name="xposedscope" android:value="com.oplus.camera" />
         <activity

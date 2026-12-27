@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Hash-qualified offline PJX110 profiles, never a phone installer.
 
-Run with python -I. build requires exact stock trios and the investigated C17
-SDK/app and decoded consumers. NEW output contains payload/profiles/{c16,c17},
-originals/{c16,c17}, and a non-secret manifest.json. Firmware stays out of git.
+Run with python -I. build requires the exact C16 stock trio and the investigated
+C17 SDK/app and decoded consumers. NEW output contains payload/profiles/c16,
+originals/c16, the dynamic C17 metadata (payload/profiles/c17/profile.props and
+profiles/c17/receipt.json), and a non-secret manifest.json. Firmware stays out of
+git. make_profile("c17", ...) remains as the offline reference recipe only.
 C16's encrypted Vendor is copied unchanged: its envelope is not proven writable.
 Generation/UI/crop getters for that profile must be supplied by the parent hook.
 8192 final output, 1x-only, watermark, and XDR >=8 are runtime policies, NOT a
@@ -69,6 +71,19 @@ TARGETS = {
         "rom_build": "PJX110_17.0.1.201(CN01)",
         "fingerprint": "OnePlus/PJX110/OP5D06L1:17/CP2A.260605.016/C.3601857-f47121-f4775e:user/release-keys",
     },
+}
+MODULE_VERSION = "2.4"
+MODULE_CODE = 24
+# 2.4: C17 ships no prebuilt configuration. The module applies xpan-patch to the
+# device's current stock files at install/boot, so one recipe covers every 7.x
+# build and keeps unrelated stock fields (palette, filters, new modes) intact.
+C17_DYNAMIC = {
+    "profile_id": "c17",
+    "camera_version": "7.x",
+    "dynamic_patch": {"recipe": "xpan-patch-v1", "tool": "payload/xpan-patch",
+                      "input": "current /odm/etc/camera/config", "fail_closed": True},
+    "files": {},
+    "hal_tested": False,
 }
 # These are evidence pins, not a trust-on-first-use manifest or donor firmware.
 SDK_PINS = {
@@ -293,17 +308,30 @@ def qualifies(receipt, camera_version, fingerprint, observed_sha256):
 
 
 def profile_props(platform, receipt):
-    props = {"profile_id": platform, "model": "PJX110",
-             "camera_version": receipt["camera_version"],
-             "build_fingerprint": receipt["fingerprint"]}
-    for short, name in zip(("unit", "feature", "vendor"), FILES):
-        for kind in ("original", "output"):
-            props[f"{kind}_{short}_sha256"] = receipt["files"][name][kind]["sha256"]
-    props.update(SDK_PINS[platform])
+    if platform == "c17":
+        # Dynamic C17: the runtime hashes the stock it actually patched; no pins ship.
+        props = {"profile_id": "c17", "model": "PJX110", "camera_version": C17_DYNAMIC["camera_version"],
+                 "build_fingerprint": "dynamic"}
+        for short in ("unit", "feature", "vendor"):
+            for kind in ("original", "output"):
+                props[f"{kind}_{short}_sha256"] = "0" * 64
+        props.update(sdk_sha256="dynamic", adapter_sha256="dynamic")
+    else:
+        props = {"profile_id": platform, "model": "PJX110",
+                 "camera_version": receipt["camera_version"],
+                 "build_fingerprint": receipt["fingerprint"]}
+        for short, name in zip(("unit", "feature", "vendor"), FILES):
+            for kind in ("original", "output"):
+                props[f"{kind}_{short}_sha256"] = receipt["files"][name][kind]["sha256"]
+        props.update(SDK_PINS[platform])
     return ("\n".join(f"{key}={value}" for key, value in props.items()) + "\n").encode("ascii")
 
 
 def asset_receipt(platform, receipt):
+    if platform == "c17":
+        return {"profile_id": "c17", "model": "PJX110", "camera_version": C17_DYNAMIC["camera_version"],
+                "build_fingerprint": "dynamic", "dynamic_patch": copy.deepcopy(C17_DYNAMIC["dynamic_patch"]),
+                "files": {}, "hal_tested": False}
     return {"profile_id": platform, "model": "PJX110",
             "camera_version": receipt["camera_version"],
             "build_fingerprint": receipt["fingerprint"],
@@ -322,9 +350,12 @@ def publish(out_dir, profiles, originals, receipts):
         fail("E_OUTPUT", "output must be a new directory with an existing parent")
     if any(p.is_symlink() for p in (parent, *parent.parents)):
         fail("E_OUTPUT", "output must not traverse symlinks")
-    if set(profiles) != set(STOCK) or set(originals) != set(STOCK) or set(receipts) != set(STOCK):
-        fail("E_OUTPUT", "both exact profiles are required")
-    for platform in STOCK:
+    # C16 ships its static profile; C17 ships metadata only (patched on the device).
+    if set(profiles) != {"c16"} or set(originals) != {"c16"} or set(receipts) != set(STOCK):
+        fail("E_OUTPUT", "the static C16 profile and the dynamic C17 metadata are required")
+    if receipts["c17"] != C17_DYNAMIC:
+        fail("E_OUTPUT", "C17 is dynamic in 2.4; a prebuilt C17 configuration must not be published")
+    for platform in ("c16",):
         if set(profiles[platform]) != set(FILES) or set(originals[platform]) != set(FILES):
             fail("E_OUTPUT", "only the qualified three filenames may be published")
         for name in FILES:
@@ -340,14 +371,16 @@ def publish(out_dir, profiles, originals, receipts):
             fail("E_OUTPUT", "publication receipt does not qualify")
     manifest = {
         "manifest_version": 1, "recipe_id": "PJX110-Xpan-v2-native-crop-v1",
-        "module_version": "2.2", "module_version_code": 22,
+        "module_version": MODULE_VERSION, "module_version_code": MODULE_CODE,
         "profiles": receipts,
         "sdk_app_evidence": {name: {"size": pin[0], "sha256": pin[1]} for name, pin in EVIDENCE.items()},
         "runtime_policies_not_implemented_by_profiles": {
             "final_output_width": 8192, "zoom_ratios": [1.0],
             "hasselblad_ui": True, "watermark": True, "xdr_ratio_minimum": 8.0,
         },
-        "qualification": "exact camera version + exact ROM fingerprint + complete original-or-own-output SHA trio; inactive on mismatch",
+        "qualification": "C16: camera generation 6.x + static pinned profile; C17: camera generation 7.x + "
+                         "runtime minimal patch of the current stock (xpan-patch, fail-closed); "
+                         "no ROM fingerprint or file-hash gating",
         "hal_tested": False,
     }
     manifest_bytes = cp.bounded(json.dumps(manifest, ensure_ascii=False, indent=2,
@@ -365,6 +398,7 @@ def publish(out_dir, profiles, originals, receipts):
                         stream.flush()
                         os.fsync(stream.fileno())
         for platform, receipt in receipts.items():
+            (stage / "payload/profiles" / platform).mkdir(parents=True, exist_ok=True)
             (stage / "payload/profiles" / platform / "profile.props").write_bytes(profile_props(platform, receipt))
             assets = stage / "profiles" / platform
             assets.mkdir(parents=True)
@@ -386,30 +420,27 @@ def publish(out_dir, profiles, originals, receipts):
         shutil.rmtree(stage)
 
 
-def build(c16_stock_dir, c17_stock_dir, decoded_dir, sdk_jar, camera_apk, out_dir):
+def build(c16_stock_dir, decoded_dir, sdk_jar, camera_apk, out_dir):
     # Reject output reuse before reading or mutating any firmware.
     if Path(out_dir).exists() or Path(out_dir).is_symlink():
         fail("E_OUTPUT", "output directory already exists")
     schema = validate_evidence(decoded_dir, sdk_jar, camera_apk)
-    originals = {}
-    profiles, receipts = {}, {}
-    for platform, directory in (("c16", c16_stock_dir), ("c17", c17_stock_dir)):
-        originals[platform] = {name: read_pinned(Path(directory) / name, STOCK[platform][name]) for name in FILES}
-        profiles[platform], receipts[platform] = make_profile(platform, originals[platform], schema)
+    originals = {"c16": {name: read_pinned(Path(c16_stock_dir) / name, STOCK["c16"][name]) for name in FILES}}
+    profiles, receipts = {}, {"c17": copy.deepcopy(C17_DYNAMIC)}
+    profiles["c16"], receipts["c16"] = make_profile("c16", originals["c16"], schema)
     return publish(out_dir, profiles, originals, receipts)
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--c16-stock-dir", required=True)
-    parser.add_argument("--c17-stock-dir", required=True)
     parser.add_argument("--c17-decoded-dir", required=True)
     parser.add_argument("--c17-sdk-jar", required=True)
     parser.add_argument("--c17-camera-apk", required=True)
     parser.add_argument("--out-dir", required=True)
     args = parser.parse_args(argv)
     try:
-        result = build(args.c16_stock_dir, args.c17_stock_dir, args.c17_decoded_dir,
+        result = build(args.c16_stock_dir, args.c17_decoded_dir,
                        args.c17_sdk_jar, args.c17_camera_apk, args.out_dir)
     except (cp.ConfigError, OSError) as exc:
         print(f"{getattr(exc, 'code', 'E_IO')}: {exc}", file=sys.stderr)

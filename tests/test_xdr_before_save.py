@@ -53,7 +53,8 @@ class BeforeSaveTests(unittest.TestCase):
 
     def test_source_boundaries(self):
         source = HOOK.read_text(encoding="utf-8")
-        self.assertLessEqual(len(source.splitlines()), 200)
+        # 2.4：新增 7.x Storage 候选与 APK dex 回退查找（只读，不改原图/不改配置）；行数上限放宽到 320。
+        self.assertLessEqual(len(source.splitlines()), 320)
         self.assertLess(source.index('Method update = method('), source.index('h.register(save)'))
         self.assertLess(source.index('h.register(update)'), source.index('h.enabled = true'))
         self.assertIn('h.rollback()', source)
@@ -62,10 +63,24 @@ class BeforeSaveTests(unittest.TestCase):
         self.assertIn('!Modifier.isStatic(m.getModifiers())', source)
         self.assertIn('XdrRatioPatch.raiseRatioMax(input, 8.0)', source)
         self.assertEqual(source.count('bytes.set(owner, copy)'), 1)
-        for forbidden in ('java.io.', 'java.nio.file', 'FileOutputStream', 'Thread(', 'ThreadLocal',
-                          'System.load', 'Build.MODEL', 'getDeclaredFields(', '.isClosed(', '.close(',
-                          'setResult(', 'setThrowable(', 'p.args[0] =', 'invokeOriginalMethod', '->', 'rename'):
+        # 2.4：C17 Storage 类名会随小版本变化，新增只读的 APK/dex 类名枚举回退（java.io/zip 只读）；
+        # 仍禁止任何写文件、线程、原生加载、原参数改写、setResult/setThrowable 或图像内容后处理。
+        for forbidden in ('java.nio.file', 'FileOutputStream', 'FileWriter', 'RandomAccessFile', 'Files.',
+                          'Thread(', 'ThreadLocal', 'System.load', 'Build.MODEL', 'getDeclaredFields(',
+                          '.isClosed(', 'setResult(', 'setThrowable(', 'p.args[0] =',
+                          'invokeOriginalMethod', '->', 'rename'):
             self.assertNotIn(forbidden, source)
+        # .close() 只允许用于只读打开的 InputStream/ZipFile；不得关闭或检查 HardwareBuffer。
+        for line in source.splitlines():
+            if '.close(' in line:
+                self.assertRegex(line.strip(), r'^(?:\} finally \{ )?(?:in|dexIn|zip)\.close\(\); ?\}?$', 'unexpected close: ' + line.strip())
+        for line in source.splitlines():
+            if 'java.io.' in line:
+                stripped = line.strip()
+                allowed = (stripped.startswith(('java.io.InputStream ', 'java.io.File ', 'java.io.ByteArrayOutputStream '))
+                           or '= new java.io.File(' in stripped
+                           or stripped.startswith('java.io.InputStream in = loader.getResourceAsStream('))
+                self.assertTrue(allowed, 'unexpected file I/O use: ' + stripped)
 
     def test_java8_real_api_compile_and_fake_runtime(self):
         javac, java = shutil.which("javac"), shutil.which("java")
@@ -260,8 +275,9 @@ public class BeforeSaveCheck {
     String version = c16 ? "6.020.876" : "7.013.51";
     String data = c16 ? "h" : "i", hardware = c16 ? "i" : "k", format = c16 ? "l" : "n";
     ClassLoader loader = BeforeSaveCheck.class.getClassLoader();
-    for (String wrong : new String[]{null,"","7.013.510","6.020.876-extra","7.012.64"})
-      check(!XdrBeforeSave.install(loader, wrong).installed, "inexact version accepted");
+    // 2.4：C17 只按 7.x 大版本门禁；跨代际/畸形版本拒绝，同代际小版本放行。
+    for (String wrong : new String[]{null,"","6.020.876-extra","8.013.51","7.x","70.1"," 7.013.51"})
+      check(!XdrBeforeSave.install(loader, wrong).installed, "non-7.x version accepted");
     check(!XdrBeforeSave.install(null, version).installed, "null loader accepted");
     check(!XdrBeforeSave.install(new ClassLoader(null) {}, version).installed, "unavailable classes accepted");
     check(XposedBridge.registrations == 0 && initializations == 0, "refusal initialized or registered target");
@@ -365,6 +381,14 @@ public class BeforeSaveCheck {
           && status.noTmap == 64 && status.failures == 1, "runtime counters incorrect: checked=" + status.checked
           + " patched=" + status.patched + " already=" + status.already + " unsupported=" + status.unsupported);
       check(status.detail.contains("status=PATCHED") && status.detail.contains("tmap=1"), "runtime evidence absent");
+    }
+    if (!c16 && !"abi_failure".equals(scenario)) {
+      // 2.4：同代际 7.x 小版本必须通过版本门禁并真正完成绑定（放在主场景之后，避免共享 hook 表干扰计数）。
+      ClassLoader same = new ClassLoader(loader) {};
+      XdrBeforeSave.InstallResult g = XdrBeforeSave.install(same, "7.013.510");
+      check(g.installed && g.registeredHooks == 2, "same-generation 7.x version refused");
+      ClassLoader same2 = new ClassLoader(loader) {};
+      check(XdrBeforeSave.install(same2, "7.012.379").installed, "same-generation 7.x version refused: 7.012.379");
     }
     System.out.println("PASS " + args[0] + " " + scenario + "; offline ABI/clone semantics, not C17 capture/final-XDR proof");
   }

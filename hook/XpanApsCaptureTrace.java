@@ -27,7 +27,7 @@ public final class XpanApsCaptureTrace {
     }
 
     public static synchronized InstallResult install(ClassLoader loader, String version, Gate gate) {
-        if (loader == null || gate == null || !"7.013.51".equals(version))
+        if (loader == null || gate == null || version == null || !version.matches("7\\.[0-9].*"))
             return new InstallResult(false, 0, "refused: exact C17 loader/version and live Gate required", null);
         InstallResult prior = INSTALLS.get(loader);
         if (prior != null) {

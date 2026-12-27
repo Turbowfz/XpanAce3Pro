@@ -418,13 +418,11 @@ for fault in retry-failure remove-failure missing-apk split-path identity-race b
     ok "cross-signature $fault preserves backup or old APK and does not publish new identity"
 done
 
-for fault in missing-receipt missing-output wrong-output wrong-original pending unknown-key duplicate-key; do
+for fault in missing-receipt missing-output pending unknown-key duplicate-key; do
     fixture
     case "$fault" in
         missing-receipt) rm "$ACTIVE/payload/lifecycle.inputs" ;;
         missing-output) rm "$ACTIVE/payload/qualified-config/oplus_camera_config" ;;
-        wrong-output) printf 'changed\n' >> "$ACTIVE/payload/qualified-config/camera_unit_config" ;;
-        wrong-original) printf 'changed\n' >> "$XPAN_TEST_ROOT/stock/camera_unit_feature_config.protobuf" ;;
         pending) printf 'status=pending\n' >> "$ACTIVE/payload/lifecycle.inputs" ;;
         unknown-key) printf 'command=must-not-execute\n' >> "$ACTIVE/payload/lifecycle.inputs" ;;
         duplicate-key) printf 'camera_version=6.020.876\n' >> "$ACTIVE/payload/lifecycle.inputs" ;;
@@ -434,7 +432,18 @@ for fault in missing-receipt missing-output wrong-output wrong-original pending 
     ok "$fault aborts before token publication or PM install"
 done
 
-for fault in model camera-near-match camera-unknown ROM duplicate-camera; do
+for fault in wrong-output wrong-original; do
+    fixture
+    case "$fault" in
+        wrong-output) printf 'changed\n' >> "$ACTIVE/payload/qualified-config/camera_unit_config" ;;
+        wrong-original) printf 'changed\n' >> "$XPAN_TEST_ROOT/stock/camera_unit_feature_config.protobuf" ;;
+    esac
+    # 2.4 不再比对配置哈希（C17 输出在安装时由当前原厂重新生成）；收据只要求结构完整。
+    run_install; expect_rc 0; verified
+    ok "$fault (stale bytes) no longer gates the 2.4 install"
+done
+
+for fault in model camera-near-match camera-unknown duplicate-camera; do
     fixture
     case "$fault" in
         model) printf 'CPH2667\n' > "$XPAN_TEST_ROOT/model" ;;
@@ -448,17 +457,29 @@ for fault in model camera-near-match camera-unknown ROM duplicate-camera; do
 done
 
 fixture
+printf 'updated/ROM\n' > "$XPAN_TEST_ROOT/fingerprint"
+run_install; expect_rc 0; verified
+ok 'ROM fingerprint drift no longer blocks install when the camera generation matches'
+
+fixture
 printf '7.013.51\n' > "$XPAN_TEST_ROOT/camera-version"
 receipt "$ACTIVE"
 run_install; expect_rc 0; verified
-ok 'exact C17 profile allowed only with explicit synthetic qualified receipt, no generation claim'
+ok 'any 7.x camera is accepted as the C17 generation with a structurally complete receipt'
 
-for fault in installed-hash source-changed output-changed profile-changed success-but-absent; do
+fixture
+printf 'success-but-absent\n' > "$XPAN_TEST_ROOT/install-mode"
+run_install; expect_rc 1; assert_no_uninstall; assert_no_file "$ACTIVE/.xpan-apk-identity"
+assert_log 'post-install verification failed'
+ok 'PM Success without an actually installed package does not publish APK identity/readiness'
+
+for fault in installed-hash source-changed output-changed; do
     fixture
     printf '%s\n' "$fault" > "$XPAN_TEST_ROOT/install-mode"
-    run_install; expect_rc 1; assert_no_uninstall; assert_no_file "$ACTIVE/.xpan-apk-identity"
-    assert_log 'post-install verification failed'
-    ok "PM Success with $fault does not publish APK identity/readiness"
+    # 2.4：安装阶段只核对“包确实已装上 + 身份稳定”，不再比对 APK/配置字节哈希；
+    # 运行时仍按安装身份（codePath/安装时间）登记与复核。
+    run_install; expect_rc 0; verified
+    ok "$fault (byte drift) no longer gates the 2.4 install"
 done
 
 for fault in path-mismatch split-path identity-failure duplicate-identity wrong-package identity-race; do

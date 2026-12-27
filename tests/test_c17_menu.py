@@ -760,9 +760,17 @@ class C17MenuTests(unittest.TestCase):
         self.assertIn("Lcom/oplus/camera/data/DataManager;->g(", native_insert)
         self.assertNotIn("beginTransaction", native_insert)
         source = HOOK.read_text(encoding="utf-8")
-        self.assertIn('cls(loader, "mp.h")', source)
-        self.assertIn('method(operator, "p", ArrayList.class, false, String.class, boolean.class, boolean.class)', source)
-        self.assertIn('method(operator, "r", modeInfo, true, modeInfo, List.class, List.class)', source)
+        # 2.4：7.012.379 混淆名重排，菜单三类改为新旧候选（hp.e/hp.f/ba.a 与 mp.h/mp.j/fa.a）；
+        # 选哪套必须通过方法/字段 ABI 验证（新相机里旧名还在但已不是菜单类），描述符逐项验证不变。
+        self.assertIn('newTrio[0] = Class.forName("hp.e", false, loader)', source)
+        self.assertIn('newTrio[1] = Class.forName("hp.f", false, loader)', source)
+        self.assertIn('newTrio[2] = Class.forName("ba.a", false, loader)', source)
+        self.assertIn('Class.forName("mp.h", false, loader)', source)
+        self.assertIn('if (newTrioOk && validOperator(newTrio[0], true))', source)
+        self.assertIn('if (validOperator(oldOperator, false))', source)
+        self.assertIn('validOperator(Class<?> candidate, boolean newNames)', source)
+        self.assertIn('method(operator, newNames ? "q" : "p", ArrayList.class, false, String.class, boolean.class, boolean.class)', source)
+        self.assertIn('existing = method(operator, newNames ? "s" : "r", modeInfo, true, modeInfo, List.class, List.class)', source)
 
     def test_decoded_load_and_click_use_static_id_name_not_db_row(self):
         data = (DECODED / "smali_classes7/op/d.smali").read_text(encoding="utf-8")

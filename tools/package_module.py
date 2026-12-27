@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Package verified v2.2 inputs offline; never sign, install, or publish.
+"""Package verified v2.3 inputs offline; never sign, install, or publish.
 
-Run with python -I. --output must be a NEW _tmp/.../XpanAce3Pro-v2.2.zip
+Run with python -I. --output must be a NEW _tmp/.../XpanAce3Pro-v2.3.zip
 with an existing parent. Signed is the default; --unsigned-development accepts
 only an unsigned build and emits a deliberately NOT INSTALLABLE/UNSIGNED bundle.
 --signed-device-test accepts only the existing pinned debug certificate; it is
@@ -29,7 +29,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 CERTIFICATE = "9a6d86924f7071a39558596be0e0cb80176e41188b550a0e88f8f57eeeba2fa8"
 DEVICE_TEST_CERTIFICATE = "916348b3987d0f557f6aa6ae480822c18a91aeba2b9e46cbf4af30b295e43f9c"
-FILENAME = "XpanAce3Pro-v2.2.zip"
+FILENAME = "XpanAce3Pro-v2.4.zip"
 RECIPE = "PJX110-Xpan-v2-native-crop-v1"
 ROOT_SCRIPTS = ("customize.sh", "runtime.sh", "lifecycle.sh", "post-fs-data.sh", "service.sh", "uninstall.sh", "parent-context.sh")
 APK_UNINSTALL = "payload/uninstall-apk.sh"
@@ -42,12 +42,6 @@ OP_LIMIT = 16 * 1024 * 1024
 # Bundled device-stock C17 completion for OPCameraPro's attached module.
 # 一加13 补全（3873cc99/5ddf19ea）曾实测：XPAN 可进但拍照卡死，已回退。
 # Path -> (exact size, exact SHA-256 of this phone's stock original).
-OP_COMPAT = {
-    "payload/op-compat/framework/com.oplus.camera.unit.sdk.jar":
-        (5377971, "d2b20133252414e26ac7c68255c76fa61cf41826c3b63d423a14c1187af42899"),
-    "payload/op-compat/framework/com.oplus.camera.unit.sdk.adapter.jar":
-        (2948231, "7418d59955746d8aca56438a5e0e26e1f08ff6ae4d0cacc22057d0041b12aac4"),
-}
 
 
 def load(name, path):
@@ -215,15 +209,15 @@ def tree_files(directory):
 def archive_names():
     return {
         "module.prop", *SCRIPTS, "skip_mount", "payload/XpanHook.apk",
-        "manifest.json", "provenance.json", "changelog.md", BOOTSTRAP, UPDATER,
-        *OP_COMPAT, "payload/op-compat/MANIFEST",
-        *(f"payload/profiles/{platform}/{name}" for platform in ("c16", "c17") for name in (*mp.FILES, "profile.props")),
+        "payload/xpan-patch", "manifest.json", "provenance.json", "changelog.md", BOOTSTRAP, UPDATER,
+        *(f"payload/profiles/c16/{name}" for name in (*mp.FILES, "profile.props")),
+        "payload/profiles/c17/profile.props",
         *(f"profiles/{platform}/receipt.json" for platform in ("c16", "c17")),
     }
 
 
 def mode_for(name):
-    return stat.S_IFREG | (0o755 if name in SCRIPTS or name == BOOTSTRAP else 0o644)
+    return stat.S_IFREG | (0o755 if name in SCRIPTS or name in (BOOTSTRAP, "payload/xpan-patch") else 0o644)
 
 
 def module_entries(inputs):
@@ -234,8 +228,8 @@ def module_entries(inputs):
     result = {name: inputs.read(ROOT / "module" / name) for name in required}
     identity = props(result["module.prop"], "module.prop")
     if (identity.get("id"), identity.get("version"), identity.get("versionCode")) not in {
-            ("XpanAce3Pro", "v2.2", "22"), ("XpanAce3Pro", "2.2", "22")}:
-        fail("Wrong module id/version: XpanAce3Pro v2.2/22 is required")
+            ("XpanAce3Pro", "v2.4", "24"), ("XpanAce3Pro", "2.4", "24")}:
+        fail("Wrong module id/version: XpanAce3Pro v2.4/24 is required")
     # Root wrapper first revokes this instance's runtime/mount eligibility;
     # the unchanged Hook helper is phase two, never the root uninstall entry.
     result[APK_UNINSTALL] = inputs.read(ROOT / "hook/uninstall.sh")
@@ -246,20 +240,6 @@ def module_entries(inputs):
     if "skip_mount" in found and inputs.read(ROOT / "module/skip_mount") != b"":
         fail("skip_mount must be an empty marker")
     result["skip_mount"] = b""
-    return result
-
-
-def op_compat_entries(inputs):
-    """Bundled C17 completion must be this phone's exact stock bytes; no relabel."""
-    result = {}
-    manifest = []
-    for name, (size, pin) in OP_COMPAT.items():
-        data = inputs.read(ROOT / name, OP_LIMIT)
-        if len(data) != size or digest(data) != pin:
-            fail("Bundled C17 completion is not the approved stock original: " + name)
-        result[name] = data
-        manifest.append(name.rsplit("/", 1)[-1] + "\t" + pin)
-    result["payload/op-compat/MANIFEST"] = ("\n".join(sorted(manifest)) + "\n").encode("utf-8")
     return result
 
 
@@ -295,8 +275,8 @@ def current_manifest(inputs):
         fail(f"Invalid source Android manifest: {exc}")
     android = "{http://schemas.android.com/apk/res/android}"
     identity = (root.attrib.get("package"), root.attrib.get(android + "versionCode"), root.attrib.get(android + "versionName"))
-    if root.tag != "manifest" or identity != ("com.xpanport.hook", "22", "2.2"):
-        fail("Wrong current APK package/version: com.xpanport.hook 2.2/22 is required")
+    if root.tag != "manifest" or identity != ("com.xpanport.hook", "24", "2.4"):
+        fail("Wrong current APK package/version: com.xpanport.hook 2.4/24 is required")
     return data
 
 
@@ -338,9 +318,9 @@ def verify_signature(apk, expected_certificate=CERTIFICATE):
 def verify_identity(apk):
     aapt = regular(sdk_tools() / "aapt2.exe")
     output = run_verify([aapt, "dump", "badging", apk])
-    identity = "package: name='com.xpanport.hook' versionCode='22' versionName='2.2'"
+    identity = "package: name='com.xpanport.hook' versionCode='24' versionName='2.4'"
     if not any(line == identity or line.startswith(identity + " ") for line in output.splitlines()):
-        fail("Actual APK package/version differs from the canonical 2.2/22 manifest")
+        fail("Actual APK package/version differs from the canonical 2.4/24 manifest")
 
 
 def inspect_apk(data, entry, unsigned):
@@ -437,9 +417,11 @@ def build_input(inputs, build_dir, unsigned, device_test=False):
 
 def profile_entries(inputs, profiles_dir):
     profiles_dir = regular(profiles_dir, directory=True)
-    required = {"manifest.json", *(f"payload/profiles/{p}/{n}" for p in ("c16", "c17") for n in (*mp.FILES, "profile.props")),
-                *(f"profiles/{p}/receipt.json" for p in ("c16", "c17"))}
-    optional = {f"originals/{p}/{n}" for p in ("c16", "c17") for n in mp.FILES}
+    required = {"manifest.json",
+                *(f"payload/profiles/c16/{n}" for n in (*mp.FILES, "profile.props")),
+                "profiles/c16/receipt.json",
+                "payload/profiles/c17/profile.props", "profiles/c17/receipt.json"}
+    optional = {f"originals/{p}/{n}" for p in ("c16",) for n in mp.FILES}
     found = tree_files(profiles_dir)
     if not required.issubset(found) or found - required - optional:
         fail("Incomplete or non-whitelisted profile build files")
@@ -449,7 +431,7 @@ def profile_entries(inputs, profiles_dir):
         fail("Profile manifest is stale: it differs from current _tmp/profile-build/manifest.json")
     manifest = json_object(data, "profile manifest")
     if (manifest.get("manifest_version"), manifest.get("recipe_id"), manifest.get("module_version"),
-            manifest.get("module_version_code")) != (1, RECIPE, "2.2", 22):
+            manifest.get("module_version_code")) != (1, RECIPE, "2.4", 24):
         fail("Wrong profile recipe/module version")
     if manifest.get("hal_tested") is not False or set(manifest.get("profiles", {})) != {"c16", "c17"}:
         fail("Both exact, non-HAL-claimed C16/C17 profiles are required")
@@ -461,55 +443,76 @@ def profile_entries(inputs, profiles_dir):
     if manifest.get("runtime_policies_not_implemented_by_profiles") != policies:
         fail("Profile/runtime policy provenance is missing or changed")
     entries = {"manifest.json": data}
-    for platform in ("c16", "c17"):
-        receipt = manifest["profiles"][platform]
-        if not isinstance(receipt, dict) or any(receipt.get(k) != v for k, v in mp.TARGETS[platform].items()):
-            fail(f"Wrong exact profile target: {platform}")
-        if receipt.get("profile_id") != platform or set(receipt.get("files", {})) != set(mp.FILES):
-            fail(f"Incomplete profile receipt: {platform}")
-        getters = mp.getter_overrides() if platform == "c16" else []
-        if (receipt.get("native_picture_size") != [4096, 1512]
-                or receipt.get("required_java_getter_overrides") != getters
-                or receipt.get("encrypted_vendor_unchanged") is not (platform == "c16")
-                or receipt.get("native_binary_replacements") != []):
-            fail(f"Wrong native/getter recipe: {platform}")
-        provenance = receipt.get("provenance", {})
-        if (provenance.get("schema_sha256") != mp.cp.SCHEMA_SHA256
-                or provenance.get("hal_tested") is not False
-                or provenance.get("unit_pb_shared_original_bytes") is not True):
-            fail(f"Missing exact schema/profile provenance: {platform}")
-        for name in mp.FILES:
-            record = receipt["files"][name]
-            if not isinstance(record, dict):
-                fail("Malformed profile file record")
-            for kind, pin in (("original", mp.STOCK[platform][name]), ("output", mp.OUTPUTS[platform][name])):
-                expected_path = f"{'originals' if kind == 'original' else 'payload/profiles'}/{platform}/{name}"
-                expected = {"size": pin[0], "sha256": pin[1], "path": expected_path}
-                if record.get(kind) != expected:
-                    fail(f"Profile {kind} does not match locked recipe pins: {platform}/{name}")
-            allowed = sorted({mp.STOCK[platform][name][1], mp.OUTPUTS[platform][name][1]})
-            if (record.get("install_allowed_sha256") != allowed
-                    or record.get("unrelated_semantics_preserved") is not True
-                    or record.get("double_patch_same_bytes") is not True
-                    or not isinstance(record.get("semantic_changes"), list)):
-                fail("Invalid profile preservation/allowed-hash receipt")
-            path = record["output"]["path"]
-            payload = inputs.read(profiles_dir / path)
-            if (len(payload), digest(payload)) != mp.OUTPUTS[platform][name]:
-                fail(f"Profile payload differs from the pinned recipe: {platform}/{name}")
-            entries[path] = payload
-        path = f"payload/profiles/{platform}/profile.props"
-        actual = inputs.read(profiles_dir / path)
-        parsed = props(actual, path)
-        expected = mp.profile_props(platform, receipt)
-        if len(parsed) != 12 or actual != expected:
-            fail(f"profile.props must be the exact 12-key LF recipe: {platform}")
-        entries[path] = actual
-        path = f"profiles/{platform}/receipt.json"
-        asset = inputs.read(profiles_dir / path)
-        if json_object(asset, path) != mp.asset_receipt(platform, receipt):
-            fail(f"Profile asset receipt does not match the pinned manifest: {platform}")
-        entries[path] = asset
+    # C16 static encrypted-vendor profile stays pinned byte-for-byte.
+    receipt = manifest["profiles"]["c16"]
+    if not isinstance(receipt, dict) or any(receipt.get(k) != v for k, v in mp.TARGETS["c16"].items()):
+        fail("Wrong exact profile target: c16")
+    if receipt.get("profile_id") != "c16" or set(receipt.get("files", {})) != set(mp.FILES):
+        fail("Incomplete profile receipt: c16")
+    if (receipt.get("native_picture_size") != [4096, 1512]
+            or receipt.get("required_java_getter_overrides") != mp.getter_overrides()
+            or receipt.get("encrypted_vendor_unchanged") is not True
+            or receipt.get("native_binary_replacements") != []):
+        fail("Wrong native/getter recipe: c16")
+    provenance = receipt.get("provenance", {})
+    if (provenance.get("schema_sha256") != mp.cp.SCHEMA_SHA256
+            or provenance.get("hal_tested") is not False
+            or provenance.get("unit_pb_shared_original_bytes") is not True):
+        fail("Missing exact schema/profile provenance: c16")
+    for name in mp.FILES:
+        record = receipt["files"][name]
+        if not isinstance(record, dict):
+            fail("Malformed profile file record")
+        for kind, pin in (("original", mp.STOCK["c16"][name]), ("output", mp.OUTPUTS["c16"][name])):
+            expected_path = f"{'originals' if kind == 'original' else 'payload/profiles'}/c16/{name}"
+            expected = {"size": pin[0], "sha256": pin[1], "path": expected_path}
+            if record.get(kind) != expected:
+                fail(f"Profile {kind} does not match locked recipe pins: c16/{name}")
+        allowed = sorted({mp.STOCK["c16"][name][1], mp.OUTPUTS["c16"][name][1]})
+        if (record.get("install_allowed_sha256") != allowed
+                or record.get("unrelated_semantics_preserved") is not True
+                or record.get("double_patch_same_bytes") is not True
+                or not isinstance(record.get("semantic_changes"), list)):
+            fail("Invalid profile preservation/allowed-hash receipt")
+        path = record["output"]["path"]
+        payload = inputs.read(profiles_dir / path)
+        if (len(payload), digest(payload)) != mp.OUTPUTS["c16"][name]:
+            fail(f"Profile payload differs from the pinned recipe: c16/{name}")
+        entries[path] = payload
+    path = "payload/profiles/c16/profile.props"
+    actual = inputs.read(profiles_dir / path)
+    parsed = props(actual, path)
+    expected = mp.profile_props("c16", receipt)
+    if len(parsed) != 12 or actual != expected:
+        fail("profile.props must be the exact 12-key LF recipe: c16")
+    entries[path] = actual
+    path = "profiles/c16/receipt.json"
+    asset = inputs.read(profiles_dir / path)
+    if json_object(asset, path) != mp.asset_receipt("c16", receipt):
+        fail("Profile asset receipt does not match the pinned manifest: c16")
+    entries[path] = asset
+    # C17: dynamic minimal patch at install/boot; only a 12-key metadata file is shipped.
+    c17 = manifest["profiles"]["c17"]
+    if not isinstance(c17, dict) or c17.get("camera_version") != "7.x":
+        fail("Wrong dynamic C17 profile metadata")
+    if not isinstance(c17.get("dynamic_patch"), dict) or c17["dynamic_patch"].get("tool") != "payload/xpan-patch":
+        fail("Missing dynamic C17 patch recipe")
+    path = "payload/profiles/c17/profile.props"
+    actual = inputs.read(profiles_dir / path)
+    parsed = props(actual, path)
+    expected_keys = {"profile_id", "model", "camera_version", "build_fingerprint",
+                     "original_unit_sha256", "original_feature_sha256", "original_vendor_sha256",
+                     "output_unit_sha256", "output_feature_sha256", "output_vendor_sha256",
+                     "sdk_sha256", "adapter_sha256"}
+    if (set(parsed) != expected_keys or len(parsed) != 12 or parsed["profile_id"] != "c17"
+            or parsed["model"] != "PJX110" or parsed["camera_version"] != "7.x"):
+        fail("profile.props must be the exact 12-key C17 metadata")
+    entries[path] = actual
+    path = "profiles/c17/receipt.json"
+    asset = inputs.read(profiles_dir / path)
+    if json_object(asset, path).get("profile_id") != "c17":
+        fail("Profile asset receipt is not c17")
+    entries[path] = asset
     # Do NOT generate lifecycle.inputs: runtime alone attests the observed device.
     return entries, digest(data)
 
@@ -537,7 +540,7 @@ def validate_archive(path, expected):
         for name in names:
             safe_name(name)
         if len(names) != len(set(names)) or set(names) != archive_names() or set(expected) != archive_names():
-            fail("Package contains duplicate, missing, or non-whitelisted ZIP entries")
+            fail("Package contains duplicate, missing, or non-whitelisted ZIP entries: got=%s want=%s" % (sorted(set(names) ^ archive_names()), sorted(set(expected) ^ archive_names())))
         for item in archive.infolist():
             if (item.create_system != 3 or item.external_attr >> 16 != mode_for(item.filename)
                     or item.flag_bits & 1 or item.is_dir() or item.compress_type != zipfile.ZIP_DEFLATED):
@@ -575,7 +578,10 @@ def pack(build_dir, profiles_dir, output, unsigned_development=False, signed_dev
     apk, build = build_input(inputs, build_dir, unsigned_development, signed_device_test)
     profiles, manifest_hash = profile_entries(inputs, profiles_dir)
     entries.update(profiles)
-    entries.update(op_compat_entries(inputs))
+    patch = inputs.read(ROOT / "payload/xpan-patch", 4 * 1024 * 1024)
+    if len(patch) < 4096 or patch[:4] != bytes([0x7f, 0x45, 0x4c, 0x46]) or patch[18:20] != bytes([0xb7, 0x00]):
+        fail("payload/xpan-patch must be the static aarch64 ELF helper")
+    entries["payload/xpan-patch"] = patch
     entries["payload/XpanHook.apk"] = apk
     if signed_device_test:
         entries["module.prop"] = device_test_module(entries["module.prop"])
@@ -588,7 +594,7 @@ def pack(build_dir, profiles_dir, output, unsigned_development=False, signed_dev
     generator_hashes = {f"tools/{name}": digest(inputs.read(Path(__file__).with_name(name)))
                         for name in ("package_module.py", "build_hook.py", "make_profiles.py", "config_patch.py")}
     provenance = {
-        "package_manifest_version": 1, "module_id": "XpanAce3Pro", "version": "2.2", "version_code": 22,
+        "package_manifest_version": 1, "module_id": "XpanAce3Pro", "version": "2.4", "version_code": 24,
         "status": "NOT INSTALLABLE/UNSIGNED" if unsigned_development else "SIGNED/DEVICE TEST ONLY" if signed_device_test else "SIGNED/CERTIFICATE VERIFIED",
         "installable": not unsigned_development,
         "device_test_only": signed_device_test,

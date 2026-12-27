@@ -105,6 +105,10 @@ class ApsCaptureTraceTests(unittest.TestCase):
         self.scenario("install")
         self.scenario("null_handle")
 
+    def test_09_same_generation_camera_versions_accepted(self):
+        # 2.4: C17 components gate on the 7.x generation, not on one exact camera build.
+        self.scenario("generation")
+
     def test_08_wrong_abi_refused_without_registration_or_initialization(self):
         # One focused runtime ABI mismatch; real smali/source checks cover all six exact fields.
         self.scenario("abi", self.compile_fake("bytes_type"))
@@ -299,7 +303,7 @@ public final class ApsTraceCheck {
     require(g.calls==128+6+10,"entry/final sampling gates wrong");
   }
   static void install(boolean uncertain) throws Throwable {
-    Gate g=new Gate(); for(String v:new String[]{null,"","6.020.876","7.013.510"," 7.013.51","7.013.51 ","7.013.52"}) { XpanApsCaptureTrace.InstallResult r=XpanApsCaptureTrace.install(LOADER,v,g); require(!r.installed && r.registeredHooks==0,"inexact version accepted"); }
+    Gate g=new Gate(); for(String v:new String[]{null,"","6.020.876","8.013.52"," 7.013.51","7.x","70.1"}) { XpanApsCaptureTrace.InstallResult r=XpanApsCaptureTrace.install(LOADER,v,g); require(!r.installed && r.registeredHooks==0,"non-7.x version accepted"); }
     require(!XpanApsCaptureTrace.install(null,"7.013.51",g).installed && !XpanApsCaptureTrace.install(LOADER,"7.013.51",null).installed,"null loader/gate accepted"); require(initializations==0 && XposedBridge.registrations==0,"invalid install initialized/registered");
     XposedBridge.nullHandle=uncertain; g.allow=false; XpanApsCaptureTrace.InstallResult r=XpanApsCaptureTrace.install(LOADER,"7.013.51",g);
     require(r.installed==!uncertain && r.registeredHooks==1 && !r.detail.isEmpty(),"install count/detail wrong"); require(g.calls==0 && XposedBridge.initializationsAtRegistration==0,"pending activation or static initialization");
@@ -309,9 +313,24 @@ public final class ApsTraceCheck {
     require(XpanApsCaptureTrace.install(LOADER,"7.013.51",g)==r && XposedBridge.registrations==1,"uncertain/reinstall registered twice"); unchanged(owner("xpan",null));
     require(XposedBridge.logs.size()==(uncertain ? 0 : 1) && other.calls==0 && (!uncertain || g.calls==0),"gate binding or inactive uncertain record broken");
   }
+  static void generation() {
+    // 2.4：C17 组件按 7.x 大版本门禁，同代际小版本更新放行（每个新 Gate 各注册一次）。
+    // 组件只绑定首个 Gate：同代际其余版本用“同一 Gate 幂等返回同一结果”证明已过版本门禁，
+    // 换 Gate 时因绑定被拒（registeredHooks 保留、detail 指明原因）。
+    Gate first=new Gate(); first.allow=false;
+    XpanApsCaptureTrace.InstallResult accepted=XpanApsCaptureTrace.install(LOADER,"7.013.510",first);
+    require(accepted.installed && accepted.registeredHooks==1,"same-generation 7.x version refused: 7.013.510");
+    for(String v:new String[]{"7.013.52","7.999.1","7.012.379"}) {
+      require(XpanApsCaptureTrace.install(LOADER,v,first)==accepted,"same gate not idempotent for "+v);
+      XpanApsCaptureTrace.InstallResult other=XpanApsCaptureTrace.install(LOADER,v,new Gate());
+      require(!other.installed && other.registeredHooks==1 && other.detail.contains("another Gate"),"same-generation 7.x version refused: "+v);
+    }
+    require(XposedBridge.registrations==1,"same-generation registration count");
+    for(String v:new String[]{null,"","6.020.876","8.013.52"," 7.013.51","7.x","70.1"}) { XpanApsCaptureTrace.InstallResult refused=XpanApsCaptureTrace.install(LOADER,v,new Gate()); require(!refused.installed && refused.registeredHooks==0 && refused.detail.contains("version"),"non-7.x version accepted: "+v); }
+  }
   public static void main(String[] args) throws Throwable {
     String scenario=args[0]; if(scenario.equals("abi")) { Gate g=new Gate(); XpanApsCaptureTrace.InstallResult r=XpanApsCaptureTrace.install(LOADER,"7.013.51",g); require(!r.installed && r.registeredHooks==0 && XposedBridge.registrations==0 && initializations==0,"wrong ABI registered/initialized"); }
-    else if(scenario.equals("metadata"))metadata(); else if(scenario.equals("headers"))headers(); else if(scenario.equals("gates"))gates(); else if(scenario.equals("stale"))stale(); else if(scenario.equals("sampling"))sampling(); else if(scenario.equals("install"))install(false); else if(scenario.equals("null_handle"))install(true); else throw new AssertionError("unknown scenario");
+    else if(scenario.equals("metadata"))metadata(); else if(scenario.equals("headers"))headers(); else if(scenario.equals("gates"))gates(); else if(scenario.equals("stale"))stale(); else if(scenario.equals("sampling"))sampling(); else if(scenario.equals("install"))install(false); else if(scenario.equals("null_handle"))install(true); else if(scenario.equals("generation"))generation(); else throw new AssertionError("unknown scenario");
     require(XposedBridge.setters==0 && XposedBridge.unhooks==0 && stringCalls==0,"mutation/unhook/hostile formatting");
     System.out.println("PASS "+scenario+" checks="+checks+" originals="+originalCalls+" traces="+XposedBridge.logs.size()+" registrations="+XposedBridge.registrations+" setters="+XposedBridge.setters);
   }

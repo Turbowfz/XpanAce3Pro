@@ -765,14 +765,25 @@ public final class C17ConfigCheck {
   }
   static void refusal(ClassLoader loader) throws Throwable {
     Gate g=new Gate(); g.fail=true;
-    for(String version:new String[]{null,"","6.020.876","7.012.64","7.013.51-extra"," 7.013.51"}) {
+    // 2.4：只按 7.x 大版本门禁；非 7.x 在绑定任何钩子之前直接拒绝（同代际小版本见 generation）。
+    for(String version:new String[]{null,"","6.020.876","8.013.51","7.x","70.1"," 7.013.51"}) {
       XpanC17Config.InstallResult r=XpanC17Config.install(loader,version,g);
-      require(!r.installed && r.validatedBindings==0 && r.registeredHooks==0,"inexact profile accepted");
+      require(!r.installed && r.validatedBindings==0 && r.registeredHooks==0,"non-7.x profile accepted");
     }
     require(!XpanC17Config.install(null,VERSION,g).installed,"null loader accepted");
     require(!XpanC17Config.install(loader,VERSION,null).installed,"null Gate accepted");
     require(XposedBridge.attempts==0 && g.calls.get()==0,"refusal registered hooks/evaluated Gate"); initUntouched();
     require(install(loader,new Gate()).installed,"refusal poisoned later exact install"); initUntouched();
+  }
+  static void generation(ClassLoader loader) throws Throwable {
+    // 2.4：同代际小版本通过版本门禁（同一 Gate 幂等返回同一结果），跨代际仍拒绝。
+    Gate ok=new Gate(); XpanC17Config.InstallResult first=XpanC17Config.install(loader,"7.013.51",ok);
+    require(first.installed,"7.013.51 refused");
+    for(String version:new String[]{"7.012.64","7.013.51-extra","7.012.379","7.999.1"})
+      require(XpanC17Config.install(loader,version,ok)==first,"same-generation 7.x version refused: "+version);
+    for(String version:new String[]{"6.020.876","8.013.51","7.x","70.1"})
+      require(XpanC17Config.install(loader,version,ok)!=first && !XpanC17Config.install(loader,version,ok).installed,"other generation accepted: "+version);
+    initUntouched();
   }
   static void initialization(ClassLoader loader,String kind) throws Throwable {
     String name;
@@ -832,6 +843,7 @@ public final class C17ConfigCheck {
       else if(mode.equals("nesting"))nesting(loader);
       else if(mode.equals("surface"))surfaceChecks(loader);
       else if(mode.equals("refuse"))refusal(loader);
+      else if(mode.equals("generation"))generation(loader);
       else if(mode.equals("initialization"))initialization(loader,args[2]);
       else if(mode.equals("resolve-fail")) {
         Gate g=new Gate(); XpanC17Config.InstallResult r=install(loader,g);
@@ -1119,8 +1131,11 @@ class C17OfflineFakeTests(unittest.TestCase):
     def test_sdk_surface_all_streams_raw_dol_tuple_gateoff_throwable_nesting_and_threads(self):
         self.runtime("surface")
 
-    def test_exact_version_loader_and_gate_refusal(self):
+    def test_generation_loader_and_gate_refusal(self):
         self.runtime("refuse")
+
+    def test_same_generation_camera_versions_accepted(self):
+        self.runtime("generation")
 
     def test_static_initializers_not_run_by_resolve_register_or_inactive_callbacks(self):
         for kind in ("app", "sdk", "key", "surface", "config"):
